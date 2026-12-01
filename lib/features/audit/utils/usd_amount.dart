@@ -24,9 +24,10 @@ double? parseUsdAmount(String? raw) {
   if (text.isEmpty) return 0;
 
   // Drop thousands spaces and apostrophes first so "1 500" stays one number.
-  var s = text.replaceAll(RegExp("[\\s  '’]"), '');
+  var s = text.replaceAll(RegExp("[\\s\u00A0\u202F'\u2019]"), '');
   // Drop currency signs and words ($, USD, US$, dollars...).
-  s = s.replaceAll(RegExp(r'(?i)(usd|us\$|dollars?|\$)'), '');
+  s = s.replaceAll(
+      RegExp(r'(usd|us\$|dollars?|\$)', caseSensitive: false), '');
   if (s.isEmpty) return null;
 
   // Anything left must be digits and separators only.

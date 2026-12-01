@@ -26,7 +26,7 @@ void main() {
     test('thousands separators', () {
       expect(parseUsdAmount('1,500'), 1500);
       expect(parseUsdAmount('1 500'), 1500);
-      expect(parseUsdAmount('1 500'), 1500);
+      expect(parseUsdAmount('1\u202F500'), 1500);
       expect(parseUsdAmount("1'500"), 1500);
       expect(parseUsdAmount('1,500,000'), 1500000);
       expect(parseUsdAmount('1.500.000'), 1500000);
