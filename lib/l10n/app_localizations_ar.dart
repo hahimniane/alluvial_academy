@@ -18785,6 +18785,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get adminAuditLeaderPayLocked => 'أعد فتح الراتب لتغيير هذه المبالغ.';
 
   @override
+  String get adminAuditInvalidAmount =>
+      'يجب أن تكون المبالغ أرقامًا، مثل 1500 أو 1500.50. لم يتم حفظ أي شيء.';
+
+  @override
   String get presenceMonthLatest => 'الأحدث';
 
   @override

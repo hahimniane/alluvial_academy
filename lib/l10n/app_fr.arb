@@ -7467,6 +7467,7 @@
   "adminAuditLeaderReopenPay": "Rouvrir",
   "adminAuditLeaderNeedsPay": "Saisissez d'abord le salaire du mois.",
   "adminAuditLeaderPayLocked": "Rouvrez le salaire pour modifier ces montants.",
+  "adminAuditInvalidAmount": "Les montants doivent être des nombres, par exemple 1500 ou 1500,50. Rien n'a été enregistré.",
   "presenceMonthLatest": "Les plus récents",
   "presencePreviousWeek": "Semaine précédente",
   "presenceNextWeek": "Semaine suivante",
