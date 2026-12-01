@@ -8669,6 +8669,7 @@
   "adminAuditLeaderReopenPay": "Reopen",
   "adminAuditLeaderNeedsPay": "Enter the pay for the month first.",
   "adminAuditLeaderPayLocked": "Reopen the pay to change these amounts.",
+  "adminAuditInvalidAmount": "Amounts must be numbers, like 1500 or 1500.50. Nothing was saved.",
   "presenceMonthLatest": "Latest",
   "@presenceMonthLatest": {
     "description": "Month picker option on the class presence page: the most recent alerts, not one month"

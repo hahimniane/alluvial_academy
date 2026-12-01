@@ -19197,6 +19197,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'Rouvrez le salaire pour modifier ces montants.';
 
   @override
+  String get adminAuditInvalidAmount =>
+      'Les montants doivent être des nombres, par exemple 1500 ou 1500,50. Rien n\'a été enregistré.';
+
+  @override
   String get presenceMonthLatest => 'Les plus récents';
 
   @override
