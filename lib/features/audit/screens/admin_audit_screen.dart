@@ -29,6 +29,7 @@ import 'package:alluwalacademyadmin/l10n/app_localizations.dart';
 import 'package:alluwalacademyadmin/features/audit/config/admin_audit_compliance_config.dart';
 import 'package:alluwalacademyadmin/features/audit/models/admin_audit.dart';
 import '../services/admin_audit_service.dart';
+import '../utils/usd_amount.dart';
 import '../services/admin_audit_csv_export.dart';
 import '../services/admin_audit_form_title_resolver.dart';
 import '../widgets/admin_audit_detail/admin_audit_evaluation_workspace.dart';
@@ -164,8 +165,9 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
         a.leaderBasePayUsd > 0 ? a.leaderBasePayUsd.toStringAsFixed(2) : '';
   }
 
-  double _parseUsd(TextEditingController c) =>
-      double.tryParse(c.text.trim().replaceAll(',', '.')) ?? 0.0;
+  /// The amount in [c] for the live "Final pay" preview: 0 until it reads as
+  /// an amount. Saving checks the text properly (see [parseUsdAmount]).
+  double _parseUsd(TextEditingController c) => parseUsdAmount(c.text) ?? 0.0;
 
   void _clearAdminCeoFields() {
     _adminCeoNotesController.clear();
@@ -2398,18 +2400,23 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
     final breakdown = audit.formsBreakdown.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
 
-    Future<void> saveNotes() async {
+    // Saves the notes and the amounts. Returns false when nothing was saved.
+    // An amount that doesn't read as one (e.g. "abc", "-50") stops the save
+    // with a message, instead of quietly storing 0 as it used to.
+    Future<bool> saveNotes() async {
+      final basePay = parseUsdAmount(_adminLeaderBasePayController.text);
+      final bonus = parseUsdAmount(_adminCeoBonusController.text);
+      final paycut = parseUsdAmount(_adminCeoPaycutController.text);
+      if (basePay == null || bonus == null || paycut == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.adminAuditInvalidAmount)),
+        );
+        return false;
+      }
       setState(() => _isSavingAdminCeoNotes = true);
       try {
         final text = _adminCeoNotesController.text;
-        final bonus = double.tryParse(
-                _adminCeoBonusController.text.trim().replaceAll(',', '.')) ??
-            0.0;
-        final paycut = double.tryParse(
-                _adminCeoPaycutController.text.trim().replaceAll(',', '.')) ??
-            0.0;
         final rationale = _adminCeoAdjustmentRationaleController.text;
-        final basePay = _parseUsd(_adminLeaderBasePayController);
         await AdminAuditService.updateCeoWrittenFields(
           audit.id,
           ceoNotes: text,
@@ -2418,7 +2425,7 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
           ceoAdjustmentRationale: rationale,
           leaderBasePayUsd: basePay,
         );
-        if (!mounted) return;
+        if (!mounted) return false;
         final i = _adminAudits.indexWhere((a) => a.id == audit.id);
         if (i >= 0) {
           setState(() => _adminAudits[i] = _adminAudits[i].copyWith(
@@ -2429,14 +2436,21 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
                 leaderBasePayUsd: basePay,
               ));
         }
+        // Show what was stored, so "$1,500" visibly becomes 1500.00.
+        String shown(double v) => v > 0 ? v.toStringAsFixed(2) : '';
+        _adminLeaderBasePayController.text = shown(basePay);
+        _adminCeoBonusController.text = shown(bonus);
+        _adminCeoPaycutController.text = shown(paycut);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.adminAuditSaveNotes)),
         );
+        return true;
       } catch (e) {
-        if (!mounted) return;
+        if (!mounted) return false;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('${l10n.errorE}: $e')),
         );
+        return false;
       } finally {
         if (mounted) setState(() => _isSavingAdminCeoNotes = false);
       }
@@ -2444,6 +2458,13 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
 
     // Approving saves the amounts first, then the server locks the final pay.
     Future<void> setLeaderPayApproved(bool approve) async {
+      if (approve &&
+          parseUsdAmount(_adminLeaderBasePayController.text) == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.adminAuditInvalidAmount)),
+        );
+        return;
+      }
       if (approve && _parseUsd(_adminLeaderBasePayController) <= 0) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.adminAuditLeaderNeedsPay)),
@@ -2452,7 +2473,10 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
       }
       setState(() => _isApprovingLeaderPay = true);
       try {
-        if (approve) await saveNotes();
+        // Approve only what was actually saved: the server reads the stored
+        // pay, so approving after a failed save used to be refused or to lock
+        // the old amount.
+        if (approve && !await saveNotes()) return;
         await AdminAuditService.setLeaderPayApproved(audit.id, approve: approve);
         final fresh = await FirebaseFirestore.instance
             .collection('admin_audits')

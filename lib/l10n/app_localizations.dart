@@ -34148,6 +34148,12 @@ abstract class AppLocalizations {
   /// **'Reopen the pay to change these amounts.'**
   String get adminAuditLeaderPayLocked;
 
+  /// No description provided for @adminAuditInvalidAmount.
+  ///
+  /// In en, this message translates to:
+  /// **'Amounts must be numbers, like 1500 or 1500.50. Nothing was saved.'**
+  String get adminAuditInvalidAmount;
+
   /// Month picker option on the class presence page: the most recent alerts, not one month
   ///
   /// In en, this message translates to:

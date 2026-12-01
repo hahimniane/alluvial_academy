@@ -18840,6 +18840,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Reopen the pay to change these amounts.';
 
   @override
+  String get adminAuditInvalidAmount =>
+      'Amounts must be numbers, like 1500 or 1500.50. Nothing was saved.';
+
+  @override
   String get presenceMonthLatest => 'Latest';
 
   @override
