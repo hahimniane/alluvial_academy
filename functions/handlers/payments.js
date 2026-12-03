@@ -14,6 +14,7 @@ const {
   loadBillingSettings,
   oldGeneratorShouldSkipFamily
 } = require('../utils/finance_billing_gate');
+const {isArchivedStudent} = require('../utils/archived_student');
 const { generateInvoicePdfBuffer } = require('../utils/invoice_pdf');
 const {
   findMonthlyInvoiceClash,
@@ -2579,11 +2580,52 @@ const _createRecurringInvoiceForPeriod = async ({
         periodLabel: _periodRangeLabel(periodStart, periodEnd),
         alreadyExpanded: !(Array.isArray(plan.base_items) && plan.base_items.length > 0)
       });
+      // A child an admin archived (dropped out) is never billed, the same rule
+      // the monthly family engine uses. Their lines come off the invoice; a
+      // plan left with nobody to bill makes no invoice and moves to the next
+      // period. Read here, before any write in this transaction.
+      const planStudentIds = _billedStudentIds(periodItems);
+      const archivedIds = new Set();
+      for (const studentId of planStudentIds) {
+        const userSnap = await tx.get(db.collection('users').doc(studentId));
+        if (isArchivedStudent(userSnap.exists ? userSnap.data() : null)) {
+          archivedIds.add(studentId);
+        }
+      }
+      const billableItems = periodItems.filter((item) => {
+        const id = (item.student_id ?? item.studentId ?? '').toString().trim();
+        return !id || !archivedIds.has(id);
+      });
+      const billsAnActiveStudent = planStudentIds.some((id) => !archivedIds.has(id));
+      if (
+        billableItems.length === 0 ||
+        (planStudentIds.length > 0 && !billsAnActiveStudent)
+      ) {
+        tx.set(
+          planRef,
+          {
+            next_period: nextPeriod,
+            last_skipped_period: periodStart,
+            last_skip_reason: 'all_students_archived',
+            updated_at: admin.firestore.FieldValue.serverTimestamp()
+          },
+          { merge: true }
+        );
+        return {
+          success: true,
+          created: false,
+          skipped: true,
+          planId,
+          periodStart,
+          nextPeriod,
+          reason: 'all_students_archived'
+        };
+      }
       // Read against this period, so a fixed-length discount stops applying
       // on its own once the plan bills past the window.
       const items = await applyStudentDiscounts(
         db,
-        periodItems,
+        billableItems,
         _periodToDate(periodStart),
         tx,
         plan.parent_id || plan.parentId || ''

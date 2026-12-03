@@ -27,6 +27,7 @@ const {studentsWithUpcomingClasses} = require('../utils/upcoming_classes');
 const {loadBillingSettings} = require('../utils/finance_billing_gate');
 const payLinks = require('../services/payment_links');
 const math = require('../utils/finance_billing_math');
+const {isArchivedStudent} = require('../utils/archived_student');
 
 const COMPLETED_STATUSES = new Set(['completed', 'fullyCompleted', 'partiallyCompleted']);
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -792,9 +793,6 @@ const readUsers = async (db, ids) => {
   return out;
 };
 
-/** An archived student (or one whose account is gone) is never billed. */
-const isArchivedStudent = (user) =>
-  !user || user.is_active === false || user.archived === true || user.isArchived === true;
 
 /**
  * The part of a family's monthly amount that is still billed: archived
