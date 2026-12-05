@@ -157,6 +157,13 @@ describe('recurring plans skip archived students', () => {
       });
       expect(invoices['recurring_plan_named_2026-12']).toMatchObject({total_amount: 40});
     });
+    test('unnamed line and the plan child has no account at all: billed (proves nothing)', async () => {
+      const {invoices} = await run({
+        users: {},
+        plans: {plan_ghost: plan([{description: 'Monthly tuition', quantity: 1, unit_price: 50, total: 50}], {student_id: 'nobody'})},
+      });
+      expect(invoices['recurring_plan_ghost_2026-12']).toMatchObject({total_amount: 50});
+    });
   });
 });
 

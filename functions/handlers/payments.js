@@ -2513,8 +2513,9 @@ const _lineChildName = (item) => {
  * Which lines of a plan bill an archived child. A line's child is its
  * student_id or, failing that, the parent's linked child whose name the line
  * carries. nobodyLeft(lines) is true when the remaining lines name no child,
- * every child the plan is known to bill is archived, and so is every child
- * linked to the parent (an unnamed line could be for an active sibling).
+ * every child the plan is known to bill has an account marked archived, and so
+ * does every child linked to the parent (an unnamed line could be for an
+ * active sibling).
  */
 const _archivedLinesForPlan = async (tx, db, plan, items) => {
   const users = new Map();
@@ -2553,13 +2554,16 @@ const _archivedLinesForPlan = async (tx, db, plan, items) => {
     users.set(id, snap.exists ? snap.data() || {} : null);
   }
   const archived = (id) => Boolean(id) && isArchivedStudent(users.get(id));
+  // For lines that name nobody, a missing account proves nothing: only a
+  // child whose account exists and is marked archived counts.
+  const markedArchived = (id) => Boolean(users.get(id)) && archived(id);
   return {
     archivedLine: (item) => archived(childOf(item)),
     nobodyLeft: (lines) =>
       known.size > 0 &&
       lines.every((item) => !childOf(item)) &&
-      [...known].every(archived) &&
-      [...linkedIds].every(archived)
+      [...known].every(markedArchived) &&
+      [...linkedIds].every(markedArchived)
   };
 };
 
