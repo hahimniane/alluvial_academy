@@ -193,10 +193,13 @@ const buildRecurringDb = ({plans = {}, invoices = {}, counters = {}} = {}) => {
       }
 
       // The discount reader looks each billed student, and the household, up
-      // here. This fake holds none, so nothing is discounted.
+      // here; the archived-child check reads the parent's linked children and
+      // the plan's student. This fake holds none, so nothing is discounted and
+      // nobody counts as archived.
       if (name === 'users') {
         return {
           doc: (id) => docRef(name, id),
+          where: () => ({collectionName: 'users', id: '(linked children query)', isQuery: true}),
         };
       }
 
@@ -242,6 +245,11 @@ const buildRecurringDb = ({plans = {}, invoices = {}, counters = {}} = {}) => {
               exists: Object.prototype.hasOwnProperty.call(counters, ref.id),
               data: () => counters[ref.id],
             };
+          }
+          if (ref.collectionName === 'users') {
+            return ref.isQuery
+              ? {docs: [], empty: true}
+              : {exists: false, data: () => undefined, id: ref.id};
           }
           throw new Error(`Unexpected tx.get: ${ref.collectionName}/${ref.id}`);
         },

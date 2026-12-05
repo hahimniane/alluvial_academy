@@ -2498,6 +2498,75 @@ const handleStripeWebhook = async (req, res) => {
   }
 };
 
+const _normName = (value) =>
+  (value || '').toString().trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** "Tuition - Issa Diallo · Dec 2026" → "issa diallo"; '' when not that shape. */
+const _lineChildName = (item) => {
+  const match = (item && item.description ? String(item.description) : '').match(
+    /^\s*tuition\s*[-\u2013\u2014:]\s*(.+?)\s*(?:\u00b7.*)?$/i
+  );
+  return match ? _normName(match[1]) : '';
+};
+
+/**
+ * Which lines of a plan bill an archived child. A line's child is its
+ * student_id or, failing that, the parent's linked child whose name the line
+ * carries. nobodyLeft(lines) is true when the remaining lines name no child,
+ * every child the plan is known to bill has an account marked archived, and so
+ * does every child linked to the parent (an unnamed line could be for an
+ * active sibling).
+ */
+const _archivedLinesForPlan = async (tx, db, plan, items) => {
+  const users = new Map();
+  const linkedIds = new Set();
+  const parentId = (plan.parent_id || plan.parentId || '').toString().trim();
+  if (parentId) {
+    for (const field of ['guardian_ids', 'guardianIds']) {
+      const snap = await tx.get(
+        db.collection('users').where(field, 'array-contains', parentId)
+      );
+      for (const doc of snap.docs) {
+        users.set(doc.id, doc.data() || {});
+        linkedIds.add(doc.id);
+      }
+    }
+  }
+  const byName = new Map();
+  for (const [id, user] of users) {
+    const name = _normName(`${user.first_name || ''} ${user.last_name || ''}`);
+    if (!name) continue;
+    byName.set(name, byName.has(name) ? null : id); // two children, one name: unknown
+  }
+  const childOf = (item) => {
+    const explicit = (item.student_id ?? item.studentId ?? '').toString().trim();
+    if (explicit) return explicit;
+    return byName.get(_lineChildName(item)) || '';
+  };
+  const known = new Set(items.map(childOf).filter(Boolean));
+  for (const id of [plan.student_id, ...(Array.isArray(plan.student_ids) ? plan.student_ids : [])]) {
+    const clean = (id || '').toString().trim();
+    if (clean) known.add(clean);
+  }
+  for (const id of known) {
+    if (users.has(id)) continue;
+    const snap = await tx.get(db.collection('users').doc(id));
+    users.set(id, snap.exists ? snap.data() || {} : null);
+  }
+  const archived = (id) => Boolean(id) && isArchivedStudent(users.get(id));
+  // For lines that name nobody, a missing account proves nothing: only a
+  // child whose account exists and is marked archived counts.
+  const markedArchived = (id) => Boolean(users.get(id)) && archived(id);
+  return {
+    archivedLine: (item) => archived(childOf(item)),
+    nobodyLeft: (lines) =>
+      known.size > 0 &&
+      lines.every((item) => !childOf(item)) &&
+      [...known].every(markedArchived) &&
+      [...linkedIds].every(markedArchived)
+  };
+};
+
 const _recurringInvoiceDocId = (planId, periodStart) =>
   `recurring_${planId}_${periodStart}`.replace(/[^a-zA-Z0-9_-]/g, '_');
 
@@ -2583,24 +2652,14 @@ const _createRecurringInvoiceForPeriod = async ({
       // A child an admin archived (dropped out) is never billed, the same rule
       // the monthly family engine uses. Their lines come off the invoice; a
       // plan left with nobody to bill makes no invoice and moves to the next
-      // period. Read here, before any write in this transaction.
-      const planStudentIds = _billedStudentIds(periodItems);
-      const archivedIds = new Set();
-      for (const studentId of planStudentIds) {
-        const userSnap = await tx.get(db.collection('users').doc(studentId));
-        if (isArchivedStudent(userSnap.exists ? userSnap.data() : null)) {
-          archivedIds.add(studentId);
-        }
-      }
-      const billableItems = periodItems.filter((item) => {
-        const id = (item.student_id ?? item.studentId ?? '').toString().trim();
-        return !id || !archivedIds.has(id);
-      });
-      const billsAnActiveStudent = planStudentIds.some((id) => !archivedIds.has(id));
-      if (
-        billableItems.length === 0 ||
-        (planStudentIds.length > 0 && !billsAnActiveStudent)
-      ) {
+      // period. Older plans name the child on the line ("Tuition - Issa
+      // Diallo") without a student_id, so a line is matched to the parent's
+      // linked child of that name. Read here, before any write.
+      const archive = await _archivedLinesForPlan(tx, db, plan, periodItems);
+      const billableItems = periodItems.filter(
+        (item) => !archive.archivedLine(item)
+      );
+      if (billableItems.length === 0 || archive.nobodyLeft(billableItems)) {
         tx.set(
           planRef,
           {

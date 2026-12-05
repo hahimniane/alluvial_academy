@@ -107,4 +107,63 @@ describe('recurring plans skip archived students', () => {
     expect(db.store.recurring_billing_plans.plan_ok.next_period).toBe('2027-01');
     expect(db.store.recurring_billing_plans.plan_ok.last_skip_reason).toBeUndefined();
   });
+
+  describe('older plans that only name the child on the line', () => {
+    const named = (name, total) => ({description: `Tuition - ${name}`, quantity: 1, unit_price: total, total});
+    const kid = (first, last, over = {}) => ({user_type: 'student', first_name: first, last_name: last, guardian_ids: ['parent_a'], ...over});
+
+    test('both named children archived: no invoice (INV-2026-623 shape)', async () => {
+      const {invoices, result} = await run({
+        users: {issa: kid('Issa', 'Diallo', {is_active: false}), aisha: kid('Aisha', 'Diallo', {is_active: false})},
+        plans: {plan_named: plan([named('Issa Diallo', 34), named('Aisha Diallo', 34)], {student_id: 'issa'})},
+      });
+      expect(invoices['recurring_plan_named_2026-12']).toBeUndefined();
+      expect(result.invoicesCreated).toBe(0);
+    });
+
+    test('one named child archived: only the other is billed, names matched case-insensitively', async () => {
+      const {invoices} = await run({
+        users: {ib: kid('ibrahim', 'diallo', {is_active: false}), ou: kid('Ousmane', 'Diallo')},
+        plans: {plan_named: plan([named('Ibrahim Diallo', 34), named('ousmane  diallo', 68)], {student_id: 'ib'})},
+      });
+      const inv = invoices['recurring_plan_named_2026-12'];
+      expect(inv.total_amount).toBe(68);
+      expect(inv.items).toHaveLength(1);
+      expect(inv.items[0].description).toMatch(/ousmane/i);
+    });
+
+    test('every linked child archived: a leftover unnamed line is not billed either', async () => {
+      const {invoices} = await run({
+        users: {issa: kid('Issa', 'Diallo', {is_active: false})},
+        plans: {plan_named: plan([named('Issa Diallo', 34), {description: 'Quran tutoring', quantity: 1, unit_price: 50, total: 50}], {student_id: 'issa'})},
+      });
+      // Issa's line comes off; the leftover line names nobody and every child
+      // linked to the parent is archived, so there is no one to bill.
+      expect(invoices['recurring_plan_named_2026-12']).toBeUndefined();
+    });
+
+    test('an unnamed line with an active linked sibling is billed', async () => {
+      const {invoices} = await run({
+        users: {issa: kid('Issa', 'Diallo', {is_active: false}), awa: kid('Awa', 'Diallo')},
+        plans: {plan_named: plan([{description: 'Monthly tuition', quantity: 1, unit_price: 50, total: 50}], {student_id: 'issa'})},
+      });
+      expect(invoices['recurring_plan_named_2026-12']).toMatchObject({total_amount: 50});
+    });
+
+    test('two linked children with the same name: the line is kept (cannot tell which)', async () => {
+      const {invoices} = await run({
+        users: {a: kid('Fatou', 'Bah', {is_active: false}), b: kid('Fatou', 'Bah')},
+        plans: {plan_named: plan([named('Fatou Bah', 40)], {student_id: 'b'})},
+      });
+      expect(invoices['recurring_plan_named_2026-12']).toMatchObject({total_amount: 40});
+    });
+    test('unnamed line and the plan child has no account at all: billed (proves nothing)', async () => {
+      const {invoices} = await run({
+        users: {},
+        plans: {plan_ghost: plan([{description: 'Monthly tuition', quantity: 1, unit_price: 50, total: 50}], {student_id: 'nobody'})},
+      });
+      expect(invoices['recurring_plan_ghost_2026-12']).toMatchObject({total_amount: 50});
+    });
+  });
 });
+
