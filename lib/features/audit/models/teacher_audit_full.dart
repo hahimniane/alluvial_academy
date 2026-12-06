@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart' hide Type;
 
+import '../../../core/constants/audit_policy.dart';
 import '../../../core/constants/penalty_reasons.dart';
 import '../../../core/utils/subject_label.dart';
 
@@ -516,9 +517,13 @@ class TeacherAuditFull {
     return m != 'rejected' && m != 'approved';
   }
 
-  int get pendingMakeupAdminDecisionsCount =>
-      detailedForms.where(formNeedsMakeupAdminDecision).length +
-      detailedFormsNoSchedule.where(formNeedsMakeupAdminDecision).length;
+  /// From the strict clock policy month on, only clock-in/out pays and the
+  /// makeup approve/reject actions are not offered, so nothing is pending.
+  int get pendingMakeupAdminDecisionsCount {
+    if (AuditPolicyConstants.isYearMonthAfterStrictPolicy(yearMonth)) return 0;
+    return detailedForms.where(formNeedsMakeupAdminDecision).length +
+        detailedFormsNoSchedule.where(formNeedsMakeupAdminDecision).length;
+  }
 
   /// Get the 16 mandatory audit factors (matches Excel structure)
   static List<AuditFactor> getDefaultAuditFactors() {
