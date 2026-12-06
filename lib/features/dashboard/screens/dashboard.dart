@@ -34,7 +34,7 @@ import '../../zoom/screens/zoom_screen.dart';
 import '../../notifications/screens/send_notification_screen.dart';
 import '../../enrollment_management/screens/admin_student_applicants_web_frame.dart';
 import '../../enrollment_management/screens/enrollment_management_screen.dart';
-import '../../teacher_applications/screens/teacher_application_management_screen.dart';
+import '../../teacher_applications/screens/admin_teacher_applicants_entry.dart';
 import '../../settings/screens/admin_settings_screen.dart';
 import '../../audit/screens/admin_audit_screen.dart';
 import '../../audit/screens/decision_history_screen.dart';
@@ -345,7 +345,9 @@ class _DashboardPageState extends State<DashboardPage> {
         }
         return const EnrollmentManagementScreen();
       case 17:
-        return const TeacherApplicationManagementScreen();
+        // Web admins named by settings/admin_teacher_applicants_web_cutover get
+        // the Next.js screen in this content area; everyone else keeps Flutter.
+        return const AdminTeacherApplicantsEntry();
       case 18:
         return const AdminSettingsScreen();
       case 19:
