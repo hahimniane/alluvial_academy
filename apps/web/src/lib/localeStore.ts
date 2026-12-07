@@ -58,6 +58,17 @@ export function applyLocale(next: Locale) {
  */
 let hydrated = false;
 
+/**
+ * Use a locale for this page only, without saving it as the visitor's choice.
+ * The admin pages embedded in the Flutter app follow the Flutter app's own
+ * language and must not overwrite the site-wide choice.
+ */
+export function setPageLocale(next: Locale) {
+  if (next === currentLocale) return;
+  currentLocale = next;
+  listeners.forEach((fn) => fn());
+}
+
 /** Called once from a mount effect, after hydration has finished. */
 export function markLocaleHydrated() {
   if (hydrated) return;

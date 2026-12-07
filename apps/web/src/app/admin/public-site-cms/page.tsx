@@ -1,10 +1,7 @@
-import { AdminDashboardShell } from "@/components/AdminDashboardShell";
-import { PublicSiteCmsAdmin } from "@/components/PublicSiteCmsAdmin";
+"use client";
 
-export default function PublicSiteCmsAdminPage() {
-  return (
-    <AdminDashboardShell activeLabel="Pricing & public team" breadcrumb="Website / Pricing & public team">
-      <PublicSiteCmsAdmin />
-    </AdminDashboardShell>
-  );
+import { PublicSiteCmsAdmin } from "@/components/admin-embed/public-site-cms/PublicSiteCmsAdmin";
+
+export default function PublicSiteCmsPage() {
+  return <PublicSiteCmsAdmin />;
 }
