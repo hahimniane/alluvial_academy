@@ -39,12 +39,13 @@ const plan = (items, over = {}) => ({
   ...over,
 });
 
-const run = async ({users, plans}) => {
+const run = async ({users, plans, grants}) => {
   const db = createFakeFirestore(
     {
       users: {parent_a: {first_name: 'A'}, ...users},
       invoice_counters: {2026: {next: 600}},
       recurring_billing_plans: plans,
+      ...(grants ? {family_access_grants: grants} : {}),
     },
     {now: () => new Date('2026-12-01T00:00:00Z')}
   );
@@ -167,3 +168,35 @@ describe('recurring plans skip archived students', () => {
   });
 });
 
+describe('recurring plans honour access given ahead of time', () => {
+  test('the invoice keeps the family\'s access up to the granted day', async () => {
+    const {FakeTimestamp} = require('./helpers/fake_firestore');
+    const {invoices} = await run({
+      users: {kid_1: {is_active: true}},
+      plans: {plan_ahead: plan([line('kid_1', 50)], {access_cutoff_days_after_due: 1})},
+      grants: {
+        parent_a: {
+          parent_id: 'parent_a',
+          until: FakeTimestamp.fromDate(new Date('2026-12-31T12:00:00Z')),
+          granted_at: FakeTimestamp.fromDate(new Date('2026-11-20T15:00:00Z')),
+          granted_by: 'admin_1',
+        },
+      },
+    });
+    const invoice = invoices['recurring_plan_ahead_2026-12'];
+    expect(invoice).toBeDefined();
+    expect(invoice.access_cutoff_date.toDate().toISOString()).toBe('2026-12-31T12:00:00.000Z');
+    expect(invoice.access_extended_by).toBe('admin_1');
+  });
+
+  test('no grant: the cutoff is the due date plus the plan\'s gap, as before', async () => {
+    const {invoices} = await run({
+      users: {kid_1: {is_active: true}},
+      plans: {plan_plain: plan([line('kid_1', 50)], {access_cutoff_days_after_due: 1})},
+    });
+    const invoice = invoices['recurring_plan_plain_2026-12'];
+    const due = invoice.due_date.toDate().getTime();
+    expect(invoice.access_cutoff_date.toDate().getTime() - due).toBe(24 * 60 * 60 * 1000);
+    expect(invoice.access_extended_at).toBeUndefined();
+  });
+});

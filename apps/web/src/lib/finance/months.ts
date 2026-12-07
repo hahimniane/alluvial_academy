@@ -67,6 +67,17 @@ export function recentMonths(count: number, end: string): string[] {
   return out;
 }
 
+/** How many months ahead finance staff can open: upcoming months' invoices are issued before the month begins. */
+export const UPCOMING_MONTHS = 2;
+
+/**
+ * The Month picker's list, oldest first: the past `back` months, this month
+ * and the next `ahead` ones.
+ */
+export function pickerMonths(current: string, back = 12, ahead = UPCOMING_MONTHS): string[] {
+  return recentMonths(back + 1 + ahead, addMonths(current, ahead));
+}
+
 /** Inclusive list from `from` to `to` (swapped if reversed). */
 export function monthRange(from: string, to: string): string[] {
   const [a, b] = from <= to ? [from, to] : [to, from];

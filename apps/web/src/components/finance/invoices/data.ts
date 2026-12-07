@@ -275,6 +275,19 @@ export async function loadFamilyBilling(parentId: string): Promise<FamilyBilling
   return { monthlyAmount: Number(d.monthly_amount) || 0, setOnInvoiceId: str(d.set_on_invoice_id), setAt: toDate(d.set_at), history };
 }
 
+/**
+ * The day "Extend access…" last gave this family class access up to
+ * (functions/utils/access_grants.js). Invoices issued before that day do not
+ * cut access earlier. Null when there is none.
+ */
+export async function loadAccessGrant(parentId: string): Promise<{ until: Date } | null> {
+  if (!parentId) return null;
+  const snap = await getDoc(doc(db, FIN.accessGrants, parentId));
+  if (!snap.exists()) return null;
+  const until = toDate(snap.data().until);
+  return until ? { until } : null;
+}
+
 /** The monthly amount of many families at once, with the amounts waiting for a first class (New students screen). */
 export async function loadMonthlyAmounts(parentIds: readonly string[]): Promise<Map<string, FamilyBillingLite>> {
   const out = new Map<string, FamilyBillingLite>();
@@ -459,7 +472,8 @@ export const callEditInvoice = (data: Record<string, unknown>) => call<{ invoice
 export const callCancelInvoice = (data: { invoice_id: string; reason: string }) => call<{ ok: boolean }>("cancelInvoice", data);
 export const callSendReminder = (data: { invoice_id: string }) => call<{ ok: boolean; sent: boolean }>("sendInvoiceReminder", data);
 export const callRecordPayment = (data: { invoiceId: string; amount: number; paymentMethod: string }) => call<{ success: boolean }>("recordManualPayment", data);
-export const callExtendAccess = (data: { parentId: string; scope: "parent"; extendTo: string }) => call<{ success: boolean; updatedInvoices: number }>("extendStudentAccessCutoff", data);
+export const callExtendAccess = (data: { parentId: string; scope: "parent"; extendTo: string }) =>
+  call<{ success: boolean; updatedInvoices: number; accessGrantedUntil?: string }>("extendStudentAccessCutoff", data);
 export const callSetMonthlyAmount = (data: { parent_id: string; monthly_amount: number; reason: string }) => call<{ ok: boolean }>("setFamilyMonthlyAmount", data);
 export const callCreateFirstInvoice = (data: { parent_id: string; student_id: string; monthly_amount: number; classes_in_month: number; classes_left: number; first_class_date: string }) =>
   call<{ invoice_id: string }>("createFirstInvoice", data);

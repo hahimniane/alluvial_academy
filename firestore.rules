@@ -1440,7 +1440,7 @@ service cloud.firestore {
         'finance_settings', 'finance_months', 'staff_payouts', 'admin_pay_terms',
         'finance_expenses', 'finance_recurring_costs', 'finance_recurring_confirmations',
         'family_credits', 'family_billing', 'bank_transactions', 'known_payers',
-        'payment_proofs', 'finance_private', 'known_phones'
+        'payment_proofs', 'finance_private', 'known_phones', 'family_access_grants'
       ];
     }
 

@@ -4,15 +4,16 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useFinance } from "@/components/finance/FinanceShell";
 import { DEFAULT_SETTINGS, money } from "@/lib/finance/model";
-import { currentMonth, monthLabel, monthName, recentMonths } from "@/lib/finance/months";
+import { currentMonth, monthLabel, monthName, pickerMonths } from "@/lib/finance/months";
 import {
   DEFAULT_FILTERS,
   STATUS_CHIPS,
   buildRow,
   cutOffStudents,
-  extendAccessTarget,
+  extendAccessSuggestion,
   filterAndSort,
   formatDay,
+  invoiceCutoffKey,
   teacherOptions,
   toneFor,
   type Invoice,
@@ -23,6 +24,7 @@ import {
   type SortKey,
   type StatusChip,
 } from "@/lib/finance/invoices";
+import { ordinal } from "@/lib/finance/settings";
 import {
   MONTH_QUERY_LIMIT,
   RECENT_MONTHS,
@@ -201,7 +203,7 @@ export function InvoicesScreen() {
 
   const open = (id: string) => navigate({ invoice: id });
   const close = () => navigate({ invoice: null });
-  const extendTarget = extendAccessTarget(now);
+  const extendTarget = (row: InvoiceRow) => extendAccessSuggestion(invoiceCutoffKey(row.inv), now);
   const extendFamily = async (row: InvoiceRow, dayKey: string, label: string) => {
     setExtendingParent(row.inv.parentId);
     setActionMessage(null);
@@ -219,7 +221,7 @@ export function InvoicesScreen() {
     }
   };
 
-  const months = useMemo(() => recentMonths(13, currentMonth()).reverse(), []);
+  const months = useMemo(() => pickerMonths(currentMonth()).reverse(), []);
   const monthValue = forAll ? "all" : month;
   const onMonth = (value: string) => {
     if (value === "all") navigate({ for: "all" });
@@ -268,7 +270,7 @@ export function InvoicesScreen() {
           </button>
         </div>
         <p className="text-slate-600">
-          Monthly tuition is one invoice per family, issued on the {settings.issue_day}th and due on the {settings.due_day === 1 ? "1st" : `${settings.due_day}th`}.
+          Monthly tuition is one invoice per family, issued on the {ordinal(settings.issue_day)} and due on the {ordinal(settings.due_day)}. Unpaid, it is overdue and class access stops the next day.
         </p>
 
         <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5">
@@ -453,7 +455,7 @@ export function InvoicesScreen() {
                             <ExtendAccessControl
                               now={now}
                               compact
-                              suggestedKey={extendTarget.key}
+                              suggestedKey={extendTarget(r).key}
                               busy={extendingParent === r.inv.parentId}
                               disabled={extendingParent !== ""}
                               onExtend={(day, label) => void extendFamily(r, day, label)}
@@ -499,7 +501,7 @@ export function InvoicesScreen() {
                       <ExtendAccessControl
                         now={now}
                         compact
-                        suggestedKey={extendTarget.key}
+                        suggestedKey={extendTarget(r).key}
                         busy={extendingParent === r.inv.parentId}
                         disabled={extendingParent !== ""}
                         onExtend={(day, label) => void extendFamily(r, day, label)}

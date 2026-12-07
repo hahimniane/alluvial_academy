@@ -39,6 +39,7 @@ const {
   _recomputeStudentAccess,
   _isBlockingInvoice,
   _invoiceStudentIds,
+  _needsExtension,
   extendStudentAccessCutoff,
 } = require('../handlers/invoice_access');
 const admin = require('firebase-admin');
@@ -51,9 +52,9 @@ const docSnap = (id, data) => ({
   data: () => data,
 });
 
-const buildFirestore = ({invoices = {}, users = {}}) => {
+const buildFirestore = ({invoices = {}, users = {}, grants = {}}) => {
   const writes = [];
-  const collections = {invoices, users};
+  const collections = {invoices, users, family_access_grants: grants};
 
   const applySet = (name, id, data, options) => {
     const current = collections[name][id] || {};
@@ -66,6 +67,10 @@ const buildFirestore = ({invoices = {}, users = {}}) => {
     id,
     collectionName: name,
     get: async () => docSnap(id, collections[name][id]),
+    set: async (data, options) => {
+      writes.push({ref: refFor(name, id), data, options});
+      applySet(name, id, data, options);
+    },
   });
 
   const queryDoc = (name, id, data) =>
@@ -442,5 +447,85 @@ describe('invoice access recompute', () => {
       write.ref.id === 'student_1' &&
       write.data.access_suspended === false
     )).toBe(true);
+  });
+
+  // ── extending before the family is overdue, and ahead of time ───────────
+
+  const DAY = 24 * 60 * 60 * 1000;
+  const inDays = (n) => ts(new Date(Date.now() + n * DAY));
+
+  test('an open invoice still inside its time is extended too, a later cutoff is never brought forward', () => {
+    const extendTo = new Date(Date.now() + 20 * DAY);
+    const open = {status: 'pending', total_amount: 100, paid_amount: 0};
+    expect(_needsExtension({...open, access_cutoff_date: inDays(-1)}, extendTo)).toBe(true);
+    expect(_needsExtension({...open, access_cutoff_date: inDays(5)}, extendTo)).toBe(true);
+    expect(_needsExtension({...open, due_date: inDays(3)}, extendTo)).toBe(true);
+    expect(_needsExtension({...open, access_cutoff_date: inDays(30)}, extendTo)).toBe(false);
+    expect(_needsExtension({...open, status: 'paid', access_cutoff_date: inDays(5)}, extendTo)).toBe(false);
+    expect(_needsExtension({...open, paid_amount: 100, access_cutoff_date: inDays(5)}, extendTo)).toBe(false);
+    expect(_needsExtension({...open, status: 'cancelled', access_cutoff_date: inDays(5)}, extendTo)).toBe(false);
+    // No due date and no cutoff: it never stops access, nothing to move.
+    expect(_needsExtension({...open}, extendTo)).toBe(false);
+  });
+
+  const extendFamily = (db, extendTo) => {
+    admin.firestore.mockReturnValue(db);
+    return extendStudentAccessCutoff({
+      auth: {uid: 'admin_uid'},
+      data: {parentId: 'parent_1', scope: 'parent', extendTo: extendTo.toISOString()},
+    });
+  };
+
+  const family = (invoices, grants = {}) =>
+    buildFirestore({
+      invoices,
+      grants,
+      users: {
+        admin_uid: {user_type: 'admin'},
+        parent_1: {children_ids: ['student_1']},
+        student_1: {guardian_ids: ['parent_1'], access_suspended: false},
+      },
+    });
+
+  test('extends a family before it is overdue and keeps the student in class', async () => {
+    const extendTo = new Date(Date.now() + 20 * DAY);
+    const db = family({
+      upcoming: {parent_id: 'parent_1', student_id: 'student_1', status: 'pending', total_amount: 100, paid_amount: 0, due_date: inDays(2), access_cutoff_date: inDays(3)},
+      later: {parent_id: 'parent_1', student_id: 'student_1', status: 'pending', total_amount: 100, paid_amount: 0, access_cutoff_date: inDays(40)},
+    });
+
+    const result = await extendFamily(db, extendTo);
+
+    expect(result.updatedInvoices).toBe(1);
+    const moved = db.writes.find((w) => w.ref.id === 'upcoming');
+    expect(moved.data.access_cutoff_date.toDate()).toEqual(extendTo);
+    expect(moved.data.access_extended_by).toBe('admin_uid');
+    expect(db.writes.some((w) => w.ref.id === 'later')).toBe(false);
+    expect(db.writes.find((w) => w.ref.id === 'student_1').data.access_suspended).toBe(false);
+  });
+
+  test('records the family grant so invoices issued later keep access, even with nothing open today', async () => {
+    const extendTo = new Date(Date.now() + 45 * DAY);
+    const db = family({
+      paid: {parent_id: 'parent_1', student_id: 'student_1', status: 'paid', total_amount: 100, paid_amount: 100, access_cutoff_date: inDays(-10)},
+    });
+
+    const result = await extendFamily(db, extendTo);
+
+    expect(result).toMatchObject({success: true, updatedInvoices: 0, accessGrantedUntil: extendTo.toISOString()});
+    const grant = db.writes.find((w) => w.ref.collectionName === 'family_access_grants');
+    expect(grant.ref.id).toBe('parent_1');
+    expect(grant.data.until.toDate()).toEqual(extendTo);
+    expect(grant.data.granted_by).toBe('admin_uid');
+  });
+
+  test('a shorter extension never shortens the family grant', async () => {
+    const longer = new Date(Date.now() + 60 * DAY);
+    const db = family({}, {parent_1: {parent_id: 'parent_1', until: ts(longer), granted_by: 'someone'}});
+
+    const result = await extendFamily(db, new Date(Date.now() + 10 * DAY));
+
+    expect(result.accessGrantedUntil).toBe(longer.toISOString());
+    expect(db.writes.some((w) => w.ref.collectionName === 'family_access_grants')).toBe(false);
   });
 });

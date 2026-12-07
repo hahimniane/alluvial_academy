@@ -13,7 +13,7 @@ export const NUMERIC_SETTINGS: ReadonlyArray<{
   max: number;
 }> = [
   { key: "issue_day", label: "Invoices are issued on day", hint: "Day of the month a family's monthly invoice is created.", min: 1, max: 28 },
-  { key: "due_day", label: "Invoices are due on day", hint: "Day of the following month the invoice is due.", min: 1, max: 28 },
+  { key: "due_day", label: "Invoices are due on day", hint: "Day of the following month the invoice is due. An unpaid invoice is overdue, and class access stops, the next day.", min: 1, max: 28 },
   { key: "first_invoice_due_days", label: "First invoice is due after (days)", hint: "Days between a student's first class and the due date of the first invoice.", min: 0, max: 30 },
   { key: "reminder_days_before", label: "Reminder before the due date (days)", hint: "Parents get a reminder this many days before the due date, and again on it.", min: 0, max: 14 },
 ];
@@ -45,4 +45,16 @@ export function ordinal(n: number): string {
     default:
       return `${n}th`;
   }
+}
+
+/**
+ * The day an unpaid monthly invoice becomes overdue and class access stops:
+ * the day after the due day (functions/handlers/invoice_access.js cuts access
+ * at the due date + 1 day). Null when the typed due day is not valid.
+ */
+export function overdueDayNote(rawDueDay: string): string | null {
+  const parsed = parseNumericSetting("due_day", rawDueDay);
+  if (!parsed.ok) return null;
+  const day = parsed.value;
+  return day >= 28 ? "Overdue, and class access stops, from the next day." : `Overdue, and class access stops, from the ${ordinal(day + 1)}.`;
 }

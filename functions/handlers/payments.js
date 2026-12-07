@@ -15,6 +15,7 @@ const {
   oldGeneratorShouldSkipFamily
 } = require('../utils/finance_billing_gate');
 const {isArchivedStudent} = require('../utils/archived_student');
+const accessGrants = require('../utils/access_grants');
 const { generateInvoicePdfBuffer } = require('../utils/invoice_pdf');
 const {
   findMonthlyInvoiceClash,
@@ -1104,6 +1105,11 @@ const createInvoice = async (request) => {
       }
     }
 
+    // Read before the invoice number: that bumps a counter, and a
+    // transaction allows no reads after its first write.
+    const grant = accessGrants.grantFromSnap(
+      await tx.get(accessGrants.grantRef(db, invoicePayload.parent_id))
+    );
     const invoiceNumber = await _nextInvoiceNumber(tx, now.getUTCFullYear());
     const dueDate =
       invoicePayload.due_date ||
@@ -1117,6 +1123,9 @@ const createInvoice = async (request) => {
         new Date(dueDateValue.getTime() + 24 * 60 * 60 * 1000)
       );
     const accessCutoffValue = _toDate(accessCutoffDate);
+    // The family may already have access to a later day ("Extend access…").
+    // The recurring plan below keeps the invoice's own gap, not the grant's.
+    const grantedCutoff = accessGrants.cutoffWithGrant(accessCutoffValue, grant);
     const planBaseItems =
       invoicePayload.base_items && invoicePayload.base_items.length > 0
         ? invoicePayload.base_items
@@ -1143,7 +1152,14 @@ const createInvoice = async (request) => {
       issued_date:
         invoicePayload.issued_date || admin.firestore.Timestamp.fromDate(now),
       due_date: dueDate,
-      access_cutoff_date: accessCutoffDate,
+      access_cutoff_date: grantedCutoff.extended
+        ? admin.firestore.Timestamp.fromDate(grantedCutoff.cutoff)
+        : accessCutoffDate,
+      ...accessGrants.grantedFields(
+        grantedCutoff,
+        grant,
+        admin.firestore.FieldValue.serverTimestamp()
+      ),
       items: invoicePayload.items || [],
       shift_ids: invoicePayload.shift_ids || [],
       created_at: admin.firestore.FieldValue.serverTimestamp(),
@@ -2656,6 +2672,14 @@ const _createRecurringInvoiceForPeriod = async ({
       // Diallo") without a student_id, so a line is matched to the parent's
       // linked child of that name. Read here, before any write.
       const archive = await _archivedLinesForPlan(tx, db, plan, periodItems);
+      const planParentId = (plan.parent_id || plan.parentId || '').toString().trim();
+      const grant = planParentId
+        ? accessGrants.grantFromSnap(
+          await tx.get(accessGrants.grantRef(db, planParentId))
+        )
+        : null;
+      // The family may already have access to a later day ("Extend access…").
+      const grantedCutoff = accessGrants.cutoffWithGrant(accessCutoffValue, grant);
       const billableItems = periodItems.filter(
         (item) => !archive.archivedLine(item)
       );
@@ -2714,7 +2738,12 @@ const _createRecurringInvoiceForPeriod = async ({
         currency: plan.currency || 'USD',
         issued_date: admin.firestore.FieldValue.serverTimestamp(),
         due_date: admin.firestore.Timestamp.fromDate(dueDateValue),
-        access_cutoff_date: admin.firestore.Timestamp.fromDate(accessCutoffValue),
+        access_cutoff_date: admin.firestore.Timestamp.fromDate(grantedCutoff.cutoff),
+        ...accessGrants.grantedFields(
+          grantedCutoff,
+          grant,
+          admin.firestore.FieldValue.serverTimestamp()
+        ),
         items,
         shift_ids: [],
         period,

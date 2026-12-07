@@ -9,10 +9,12 @@ import {
   draftFromInvoice,
   editPayload,
   evaluateDraft,
-  extendAccessTarget,
+  dueDayKey,
+  extendAccessSuggestion,
   formatDay,
   formatMoment,
   historyText,
+  invoiceCutoffKey,
   invoiceState,
   nextMonthlyInvoice,
   notifyLine,
@@ -32,6 +34,7 @@ import {
   callSetMonthlyAmount,
   callStopPaymentLink,
   errorMessage,
+  loadAccessGrant,
   loadFamilyBilling,
   loadInvoiceById,
   loadInvoicePayments,
@@ -73,6 +76,7 @@ export function InvoiceDetail({ invoiceId, initial, settings, now, onClose, onCh
   const [payments, setPayments] = useState<PaymentLite[]>([]);
   const [billing, setBilling] = useState<FamilyBilling | null>(null);
   const [billingReady, setBillingReady] = useState(false);
+  const [grant, setGrant] = useState<{ until: Date } | null>(null);
   const [setOnNumber, setSetOnNumber] = useState("");
   const [closed, setClosed] = useState(false);
   const [message, setMessage] = useState<Message>(null);
@@ -142,6 +146,8 @@ export function InvoiceDetail({ invoiceId, initial, settings, now, onClose, onCh
       if (alive) setNames(new Map(map));
       const phone = await loadPhone(inv.parentId).catch(() => "");
       if (alive) setParentPhone(phone);
+      const familyGrant = await loadAccessGrant(inv.parentId).catch(() => null);
+      if (alive) setGrant(familyGrant);
       try {
         const b = await loadFamilyBilling(inv.parentId);
         if (!alive) return;
@@ -199,7 +205,10 @@ export function InvoiceDetail({ invoiceId, initial, settings, now, onClose, onCh
   const lockedNote = closed ? `${month ? monthLabel(month) : "This month"} is closed. Reopen it to edit this invoice.` : cancelled ? "This invoice was cancelled." : "";
   const timeline = buildTimeline(inv, payments, parentName, money, now, settings.parent_messages_enabled);
   const history = inv.editHistory.map((h) => historyText(h, money));
-  const extendTarget = extendAccessTarget(now);
+  // The family's own grant counts too, so the suggestion is always a later day than they already have.
+  const grantKey = grant && grant.until.getTime() > now.getTime() ? dueDayKey(grant.until) : null;
+  const cutoffKey = invoiceCutoffKey(inv);
+  const extendTarget = extendAccessSuggestion([cutoffKey, grantKey].filter((k): k is string => !!k).sort().pop() ?? null, now);
   const next = nextMonthlyInvoice(now, settings.issue_day, settings.due_day);
   const zelle = settings.zelle_address
     ? `Paying by Zelle? Send to ${settings.zelle_address} and write ${inv.number} in the memo.`
@@ -236,7 +245,8 @@ export function InvoiceDetail({ invoiceId, initial, settings, now, onClose, onCh
     run("extend", async () => {
       await callExtendAccess({ parentId: inv.parentId, scope: "parent", extendTo: `${dayKey}T12:00:00.000Z` });
       await refresh();
-      setMessage({ tone: "ok", text: `Class access is extended to ${label}.` });
+      setGrant(await loadAccessGrant(inv.parentId).catch(() => null));
+      setMessage({ tone: "ok", text: `Class access is extended to ${label}, including invoices issued before then.` });
     });
 
   /* ----- payment link ----- */
@@ -545,6 +555,16 @@ export function InvoiceDetail({ invoiceId, initial, settings, now, onClose, onCh
           ))}
         </ul>
         {timeline.access ? <div className={`text-[13px] font-bold ${timeline.access.tone === "bad" ? "text-red-700" : "text-blue-800"}`}>{timeline.access.text}</div> : null}
+        {grantKey ? (
+          <div className="text-[13px] text-blue-800">
+            {parentName === "the family" ? "The family" : parentName} has class access up to {formatDay(grantKey)}, including invoices issued before then.
+          </div>
+        ) : null}
+        {!editing && !cancelled ? (
+          <div>
+            <ExtendAccessControl now={now} suggestedKey={extendTarget.key} busy={busy === "extend"} disabled={busy !== ""} onExtend={(day, label) => void extendAccess(day, label)} />
+          </div>
+        ) : null}
       </div>
 
       {!editing && !cancelled && state.owed > 0.004 ? (
@@ -600,9 +620,6 @@ export function InvoiceDetail({ invoiceId, initial, settings, now, onClose, onCh
             <button type="button" className={outlineButton} disabled={busy !== ""} onClick={sendReminder}>
               {busy === "remind" ? "Sending…" : "Send reminder now"}
             </button>
-          ) : null}
-          {state.late ? (
-            <ExtendAccessControl now={now} suggestedKey={extendTarget.key} busy={busy === "extend"} disabled={busy !== ""} onExtend={(day, label) => void extendAccess(day, label)} />
           ) : null}
         </div>
       ) : null}

@@ -701,17 +701,21 @@ export type PaymentLite = { amount: number; at: Date | null; method: string };
 
 export type InvoiceAccessState = { text: string; tone: "bad" | "info" };
 
-/** The access consequence finance staff need to see for an overdue invoice. */
+/**
+ * What an unpaid invoice means for class access, for finance staff: cut off
+ * since a day, kept until an extended day, or the day it will stop if still
+ * unpaid. Paid and cancelled invoices stop nothing (null).
+ */
 export function invoiceAccessState(inv: Invoice, now: Date = new Date()): InvoiceAccessState | null {
   const state = invoiceState(inv, now);
-  if (!state.late) return null;
+  if (state.kind === "paid" || state.kind === "cancelled") return null;
   const cutoff = inv.accessCutoff;
-  if (inv.accessExtendedAt && cutoff && cutoff.getTime() > now.getTime()) {
-    return { text: `Extended to ${formatDay(dueDayKey(cutoff))}`, tone: "info" };
-  }
-  if (cutoff) return { text: `Suspended since ${formatDay(dueDayKey(cutoff))}`, tone: "bad" };
-  if (inv.dueKey) return { text: `Suspended since ${formatDay(addDays(inv.dueKey, 1))}`, tone: "bad" };
-  return null;
+  const cutoffKey = cutoff ? dueDayKey(cutoff) : inv.dueKey ? addDays(inv.dueKey, 1) : null;
+  if (!cutoffKey) return null;
+  const ahead = cutoff ? cutoff.getTime() > now.getTime() : dayKeyNY(now) < cutoffKey;
+  if (!ahead) return { text: `Suspended since ${formatDay(cutoffKey)}`, tone: "bad" };
+  if (inv.accessExtendedAt) return { text: `Extended to ${formatDay(cutoffKey)}`, tone: "info" };
+  return { text: `Stops ${formatDay(cutoffKey)} if unpaid`, tone: "info" };
 }
 
 /**
@@ -752,7 +756,23 @@ export function buildTimeline(
  * next month when today is the last day.
  */
 export function extendAccessTarget(now: Date = new Date()): { key: string; label: string } {
-  const [y, m] = addDays(dayKeyNY(now), 1).split("-").map(Number);
+  return endOfMonthFrom(addDays(dayKeyNY(now), 1));
+}
+
+/**
+ * The date "Extend access" suggests for one invoice: the end of the month
+ * after its current cutoff has passed, so an invoice that still has time
+ * (or an upcoming month's invoice) is offered a later day than it already has.
+ * With no cutoff, or one already behind us, it is extendAccessTarget.
+ */
+export function extendAccessSuggestion(cutoffKey: string | null, now: Date = new Date()): { key: string; label: string } {
+  const tomorrow = addDays(dayKeyNY(now), 1);
+  const from = cutoffKey && /^\d{4}-\d{2}-\d{2}$/.test(cutoffKey) && cutoffKey >= tomorrow ? addDays(cutoffKey, 1) : tomorrow;
+  return endOfMonthFrom(from);
+}
+
+function endOfMonthFrom(dayKey: string): { key: string; label: string } {
+  const [y, m] = dayKey.split("-").map(Number);
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const key = `${y}-${String(m).padStart(2, "0")}-${String(last).padStart(2, "0")}`;
   return { key, label: formatDay(key) };

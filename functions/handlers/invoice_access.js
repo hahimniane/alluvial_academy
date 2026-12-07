@@ -2,6 +2,7 @@ const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { HttpsError } = require('firebase-functions/v2/https');
 const admin = require('firebase-admin');
+const accessGrants = require('../utils/access_grants');
 
 const BATCH_SIZE = 400;
 
@@ -87,6 +88,27 @@ const _isAdminUid = async (uid) => {
   const doc = await admin.firestore().collection('users').doc(uid).get();
   if (!doc.exists) return false;
   return _isAdminRole(doc.data());
+};
+
+/** Money is still owed on an invoice that has not been cancelled. */
+const _isOpenInvoice = (invoice) => {
+  const status = _normalizeStatus(invoice.status);
+  if (status === 'paid' || status === 'cancelled') return false;
+  const totalAmount = _toNumber(invoice.total_amount, invoice.totalAmount);
+  const paidAmount = _toNumber(invoice.paid_amount, invoice.paidAmount);
+  return totalAmount > 0 && paidAmount < totalAmount;
+};
+
+/**
+ * An open invoice whose access would stop before `extendTo`. "Extend access…"
+ * moves these, whether the cutoff has already passed (the student is cut off)
+ * or is still ahead (the family asked for time before falling overdue). A
+ * cutoff already later than `extendTo` is never brought forward.
+ */
+const _needsExtension = (invoice, extendTo) => {
+  if (!_isOpenInvoice(invoice)) return false;
+  const cutoffDate = _getEffectiveAccessCutoffDate(invoice);
+  return !!cutoffDate && cutoffDate.getTime() < extendTo.getTime();
 };
 
 const _isBlockingInvoice = (invoice, now = new Date()) => {
@@ -387,11 +409,10 @@ const extendStudentAccessCutoff = async (request) => {
   _collectString(parentIds, parentId);
 
   const invoiceRefs = new Map();
-  const collectBlockingInvoices = (snap) => {
-    const now = new Date();
+  const collectInvoicesToExtend = (snap) => {
     snap.docs.forEach((doc) => {
       const invoice = doc.data();
-      if (!_isBlockingInvoice(invoice, now)) return;
+      if (!_needsExtension(invoice, extendTo)) return;
       invoiceRefs.set(doc.id, {ref: doc.ref, data: invoice});
       _collectString(parentIds, invoice.parent_id || invoice.parentId);
     });
@@ -402,12 +423,12 @@ const extendStudentAccessCutoff = async (request) => {
       .collection('invoices')
       .where('parent_id', '==', parentId)
       .get();
-    collectBlockingInvoices(byParent);
+    collectInvoicesToExtend(byParent);
     const byCamelParent = await db
       .collection('invoices')
       .where('parentId', '==', parentId)
       .get();
-    collectBlockingInvoices(byCamelParent);
+    collectInvoicesToExtend(byCamelParent);
   } else {
     if (!studentId) {
       _throwCallableError(
@@ -433,27 +454,51 @@ const extendStudentAccessCutoff = async (request) => {
       .collection('invoices')
       .where('student_id', '==', studentId)
       .get();
-    collectBlockingInvoices(byStudent);
+    collectInvoicesToExtend(byStudent);
     const byCamelStudent = await db
       .collection('invoices')
       .where('studentId', '==', studentId)
       .get();
-    collectBlockingInvoices(byCamelStudent);
+    collectInvoicesToExtend(byCamelStudent);
 
     const adultStudentInvoices = await db
       .collection('invoices')
       .where('parent_id', '==', studentId)
       .get();
-    collectBlockingInvoices(adultStudentInvoices);
+    collectInvoicesToExtend(adultStudentInvoices);
     const adultStudentCamelInvoices = await db
       .collection('invoices')
       .where('parentId', '==', studentId)
       .get();
-    collectBlockingInvoices(adultStudentCamelInvoices);
+    collectInvoicesToExtend(adultStudentCamelInvoices);
   }
 
+  // A family-wide extension is also kept as the family's grant, so invoices
+  // created later (next month's tuition) start with access up to that day too.
+  let grantedUntil = null;
+  if (parentId && scope === 'parent') {
+    const ref = accessGrants.grantRef(db, parentId);
+    const existing = accessGrants.grantFromSnap(await ref.get());
+    if (existing && existing.until.getTime() >= extendTo.getTime()) {
+      grantedUntil = existing.until;
+    } else {
+      grantedUntil = extendTo;
+      await ref.set(
+        {
+          parent_id: parentId,
+          until: admin.firestore.Timestamp.fromDate(extendTo),
+          granted_at: admin.firestore.FieldValue.serverTimestamp(),
+          granted_by: request.auth.uid,
+          updated_at: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        {merge: true}
+      );
+    }
+  }
+  const grantResult = grantedUntil ? {accessGrantedUntil: grantedUntil.toISOString()} : {};
+
   if (invoiceRefs.size === 0) {
-    return {success: true, updatedInvoices: 0, recomputedParents: 0};
+    return {success: true, updatedInvoices: 0, recomputedParents: 0, ...grantResult};
   }
 
   const invoiceEntries = Array.from(invoiceRefs.entries());
@@ -483,6 +528,7 @@ const extendStudentAccessCutoff = async (request) => {
     success: true,
     updatedInvoices: invoiceRefs.size,
     recomputedParents: parentIds.size,
+    ...grantResult,
   };
 };
 
@@ -493,5 +539,7 @@ module.exports = {
   _recomputeStudentAccess,
   _getEffectiveAccessCutoffDate,
   _isBlockingInvoice,
+  _isOpenInvoice,
+  _needsExtension,
   _invoiceStudentIds,
 };

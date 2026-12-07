@@ -203,6 +203,11 @@ const buildRecurringDb = ({plans = {}, invoices = {}, counters = {}} = {}) => {
         };
       }
 
+      // Access given to a family ahead of time. None here.
+      if (name === 'family_access_grants') {
+        return {doc: (id) => docRef(name, id)};
+      }
+
       // The billing switches (auto billing, parent messages). None are set
       // here, so the new monthly engine is off and this generator is unchanged.
       if (name === 'finance_settings') {
@@ -250,6 +255,9 @@ const buildRecurringDb = ({plans = {}, invoices = {}, counters = {}} = {}) => {
             return ref.isQuery
               ? {docs: [], empty: true}
               : {exists: false, data: () => undefined, id: ref.id};
+          }
+          if (ref.collectionName === 'family_access_grants') {
+            return {exists: false, data: () => undefined, id: ref.id};
           }
           throw new Error(`Unexpected tx.get: ${ref.collectionName}/${ref.id}`);
         },

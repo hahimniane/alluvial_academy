@@ -12,6 +12,7 @@ import {
   dueDayKey,
   editPayload,
   evaluateDraft,
+  extendAccessSuggestion,
   extendAccessTarget,
   filterAndSort,
   findMonthlyClash,
@@ -159,7 +160,35 @@ test("overdue access is visible, including a future manual extension", () => {
     ),
     { text: "Extended to Oct 31", tone: "info" },
   );
-  assert.equal(invoiceAccessState(inv("c", { due_date: utc("2026-10-25") }), NOW), null);
+  // Not overdue yet: the day classes stop if it stays unpaid.
+  assert.deepEqual(invoiceAccessState(inv("c", { due_date: utc("2026-10-25") }), NOW), { text: "Stops Oct 26 if unpaid", tone: "info" });
+});
+
+test("access is shown for every unpaid invoice, and extended before it is overdue", () => {
+  // Extended ahead of time, before the due date.
+  assert.deepEqual(
+    invoiceAccessState(inv("a", { due_date: utc("2026-10-25"), access_cutoff_date: new Date("2026-11-30T12:00:00Z"), access_extended_at: utc("2026-10-21") }), NOW),
+    { text: "Extended to Nov 30", tone: "info" },
+  );
+  // Overdue but its own cutoff (a few days after due) has not come yet.
+  assert.deepEqual(
+    invoiceAccessState(inv("b", { due_date: utc("2026-10-20"), access_cutoff_date: new Date("2026-10-24T04:00:00Z") }), NOW),
+    { text: "Stops Oct 24 if unpaid", tone: "info" },
+  );
+  // Paid and cancelled invoices stop nothing.
+  assert.equal(invoiceAccessState(inv("c", { paid_amount: 100 }), NOW), null);
+  assert.equal(invoiceAccessState(inv("d", { status: "cancelled" }), NOW), null);
+});
+
+test("extend access suggests a day after the invoice's own cutoff", () => {
+  // Cutoff already passed or none: the end of this month.
+  assert.equal(extendAccessSuggestion(null, NOW).key, "2026-10-31");
+  assert.equal(extendAccessSuggestion("2026-10-21", NOW).key, "2026-10-31");
+  // Cutoff still ahead: the end of the month after it.
+  assert.equal(extendAccessSuggestion("2026-10-26", NOW).key, "2026-10-31");
+  assert.equal(extendAccessSuggestion("2026-10-31", NOW).key, "2026-11-30");
+  // An upcoming month's invoice (cut off on Jan 15): the end of January.
+  assert.deepEqual(extendAccessSuggestion("2027-01-15", NOW), { key: "2027-01-31", label: "Jan 31" });
 });
 
 test("badge tones", () => {
@@ -432,7 +461,8 @@ test("timeline: issued, payments, recorded reminders, access", () => {
     access_extended_at: new Date("2026-10-20T16:00:00Z"),
   });
   assert.deepEqual(buildTimeline(extended, [], "x", money, NOW).access, { text: "Class access extended to Oct 31", tone: "info" });
-  assert.equal(buildTimeline(inv("c"), [], "x", money, NOW).access, null);
+  assert.deepEqual(buildTimeline(inv("c"), [], "x", money, NOW).access, { text: "Class access stops Oct 26 if unpaid", tone: "info" });
+  assert.equal(buildTimeline(inv("d", { paid_amount: 100 }), [], "x", money, NOW).access, null);
 });
 
 test("family sort is by surname, then first name, with unknown families last", () => {
