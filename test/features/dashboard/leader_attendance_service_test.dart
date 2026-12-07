@@ -1,4 +1,5 @@
 import 'package:alluwalacademyadmin/features/dashboard/services/leader_attendance_service.dart';
+import 'package:alluwalacademyadmin/features/shift_management/enums/shift_enums.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -112,6 +113,25 @@ void main() {
       expect(working.lateClockIns, 0);
       expect(summaries.first.leaderId, 'leader-b');
       expect(summaries.first.liveState, LeaderLiveAttendanceState.lateNow);
+    });
+  });
+
+  group('LeaderAttendanceService.leaderShiftCategories', () {
+    test('reads every non-teaching category and never teaching', () {
+      expect(LeaderAttendanceService.leaderShiftCategories,
+          ['leadership', 'meeting', 'training']);
+      expect(LeaderAttendanceService.leaderShiftCategories,
+          isNot(contains(ShiftCategory.teaching.name)));
+      for (final category in ShiftCategory.values) {
+        if (category == ShiftCategory.teaching) continue;
+        expect(LeaderAttendanceService.leaderShiftCategories,
+            contains(category.name));
+      }
+    });
+
+    test('fits one Firestore whereIn filter', () {
+      expect(LeaderAttendanceService.leaderShiftCategories.length,
+          inInclusiveRange(1, 30));
     });
   });
 }

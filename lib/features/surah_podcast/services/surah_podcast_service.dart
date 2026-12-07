@@ -383,7 +383,11 @@ class SurahPodcastService {
     }
   }
 
-  /// Delete a podcast and all its assignments.
+  /// Delete a podcast, all its assignments, then its stored file.
+  ///
+  /// The documents go first: if that fails nothing is lost and the item stays
+  /// playable. The file goes after, best effort: a file that is already gone
+  /// (or a refused delete) never blocks removing the item.
   static Future<void> deletePodcast(String podcastId) async {
     try {
       final doc = await _firestore
@@ -393,18 +397,9 @@ class SurahPodcastService {
       if (!doc.exists) return;
 
       final data = doc.data() ?? {};
-      final storagePath = data['storagePath']?.toString() ?? '';
+      final storagePath = podcastStoragePathToDelete(data);
 
-      // Delete from storage
-      if (storagePath.isNotEmpty) {
-        try {
-          await _storage.ref().child(storagePath).delete();
-        } catch (e) {
-          AppLogger.error('Error deleting podcast file from storage', error: e);
-        }
-      }
-
-      // Delete all assignments for this podcast
+      // Delete all assignments for this podcast, and the podcast itself
       final assignments = await _firestore
           .collection(_assignmentsCollection)
           .where('podcastId', isEqualTo: podcastId)
@@ -418,11 +413,31 @@ class SurahPodcastService {
           _firestore.collection(_podcastsCollection).doc(podcastId));
       await batch.commit();
 
+      // Then the stored file
+      if (storagePath != null) {
+        try {
+          await _storage.ref().child(storagePath).delete();
+        } catch (e) {
+          AppLogger.error('Error deleting podcast file from storage', error: e);
+        }
+      }
+
       AppLogger.info('Podcast deleted: $podcastId');
     } catch (e) {
       AppLogger.error('Error deleting podcast', error: e);
       rethrow;
     }
+  }
+
+  /// The Storage object a podcast document owns, or null when it has none
+  /// (text items) or names something outside the podcast folder. Deletes are
+  /// only allowed under `surah_podcasts/` in storage.rules.
+  static String? podcastStoragePathToDelete(Map<String, dynamic> data) {
+    final path = data['storagePath']?.toString().trim() ?? '';
+    if (!path.startsWith('surah_podcasts/')) return null;
+    final name = path.substring('surah_podcasts/'.length);
+    if (name.isEmpty || name.contains('/')) return null;
+    return path;
   }
 
   /// Update podcast status (active/archived).

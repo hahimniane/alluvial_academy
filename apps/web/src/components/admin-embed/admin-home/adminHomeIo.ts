@@ -25,6 +25,7 @@ import {
   ACTION_CARD_LIMIT,
   ADMIN_ANNOUNCEMENTS_LIMIT,
   APPLICANTS_READ_LIMIT,
+  LEADER_SHIFT_CATEGORIES,
   OVERDUE_TASKS_READ_LIMIT,
   announcementCreateFields,
   leaderMonthRange,
@@ -129,12 +130,18 @@ const LIVE_SHIFTS = "teaching_shifts";
 const ARCHIVED_SHIFTS = "teaching_shifts_archive";
 
 /**
- * This month's classes from the live collection AND the archive (classes move
- * there 60 days after they end), merged by id — ShiftArchiveReader.inRange with
- * an exclusive end. A refused archive read keeps the live rows on their own.
+ * This month's leader duties from the live collection AND the archive (classes
+ * move there 60 days after they end), merged by id — ShiftArchiveReader.inRange
+ * with an exclusive end and the leader categories. Only non-teaching classes
+ * are read (about a tenth of the month). A refused archive read keeps the live
+ * rows on their own.
  */
-async function monthShifts(start: Date, end: Date): Promise<{ id: string; data: Data }[]> {
-  const range: QueryConstraint[] = [where("shift_start", ">=", Timestamp.fromDate(start)), where("shift_start", "<", Timestamp.fromDate(end))];
+async function monthLeaderShifts(start: Date, end: Date): Promise<{ id: string; data: Data }[]> {
+  const range: QueryConstraint[] = [
+    where("shift_category", "in", [...LEADER_SHIFT_CATEGORIES]),
+    where("shift_start", ">=", Timestamp.fromDate(start)),
+    where("shift_start", "<", Timestamp.fromDate(end)),
+  ];
   const [live, archived] = await Promise.all([
     getDocs(query(collection(db, LIVE_SHIFTS), ...range)),
     getDocs(query(collection(db, ARCHIVED_SHIFTS), ...range)).catch(() => null),
@@ -154,7 +161,7 @@ async function monthShifts(start: Date, end: Date): Promise<{ id: string; data: 
 export async function loadLeaderAttendance(now: Date = new Date()): Promise<LeaderSummary[]> {
   const { start, end } = leaderMonthRange(now);
   const shifts: LeaderShift[] = [];
-  for (const row of await monthShifts(start, end)) {
+  for (const row of await monthLeaderShifts(start, end)) {
     const shift = leaderShiftFromDoc(row.id, row.data);
     if (shift) shifts.push(shift);
   }

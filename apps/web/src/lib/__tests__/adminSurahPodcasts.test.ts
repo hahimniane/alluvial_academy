@@ -11,6 +11,7 @@ import {
   canUpload,
   clock,
   defaultTitle,
+  deletePodcastInOrder,
   deleteTypeLabel,
   detailSections,
   detailSubtitle,
@@ -54,6 +55,7 @@ import {
   uploadingText,
   yMMMd,
   type PodcastItem,
+  podcastStoragePathToDelete,
 } from "../adminSurahPodcasts.ts";
 
 const ts = (iso: string) => ({ toDate: () => new Date(iso) });
@@ -273,4 +275,59 @@ test("share dialog rules and assignment fields", () => {
     assignedAt: "TS",
   });
   assert.equal(errorText("Upload failed", new Error("boom")), "Upload failed: boom");
+});
+
+test("delete: the file an item owns, only directly under surah_podcasts/", () => {
+  assert.equal(podcastStoragePathToDelete({ storagePath: "surah_podcasts/abc_surah2.mp4" }), "surah_podcasts/abc_surah2.mp4");
+  assert.equal(podcastStoragePathToDelete({ storagePath: "" }), null);
+  assert.equal(podcastStoragePathToDelete({}), null);
+  assert.equal(podcastStoragePathToDelete(undefined), null);
+  for (const path of ["profile_pictures/x.png", "surah_podcasts/", "surah_podcasts/nested/x.mp3", "other/surah_podcasts/x.mp3"]) {
+    assert.equal(podcastStoragePathToDelete({ storagePath: path }), null, path);
+  }
+});
+
+test("delete: documents first, then the file", async () => {
+  const calls: string[] = [];
+  const result = await deletePodcastInOrder({
+    storagePath: "surah_podcasts/a.mp3",
+    deleteDocs: async () => void calls.push("docs"),
+    deleteFile: async (path) => void calls.push(`file:${path}`),
+  });
+  assert.deepEqual(calls, ["docs", "file:surah_podcasts/a.mp3"]);
+  assert.deepEqual(result, { fileDeleted: true });
+});
+
+test("delete: a missing or refused file never blocks deleting the item", async () => {
+  const calls: string[] = [];
+  const result = await deletePodcastInOrder({
+    storagePath: "surah_podcasts/gone.mp3",
+    deleteDocs: async () => void calls.push("docs"),
+    deleteFile: async () => {
+      throw Object.assign(new Error("Object does not exist"), { code: "storage/object-not-found" });
+    },
+  });
+  assert.deepEqual(calls, ["docs"]);
+  assert.deepEqual(result, { fileDeleted: false });
+});
+
+test("delete: text items delete no file", async () => {
+  let fileCalls = 0;
+  await deletePodcastInOrder({ storagePath: null, deleteDocs: async () => {}, deleteFile: async () => void fileCalls++ });
+  assert.equal(fileCalls, 0);
+});
+
+test("delete: when the documents cannot be deleted the file is kept and the error reaches the page", async () => {
+  let fileCalls = 0;
+  await assert.rejects(
+    deletePodcastInOrder({
+      storagePath: "surah_podcasts/a.mp3",
+      deleteDocs: async () => {
+        throw new Error("permission-denied");
+      },
+      deleteFile: async () => void fileCalls++,
+    }),
+    /permission-denied/,
+  );
+  assert.equal(fileCalls, 0);
 });

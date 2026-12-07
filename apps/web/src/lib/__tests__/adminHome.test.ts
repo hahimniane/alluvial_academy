@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
   ADMIN_HOME_MESSAGE_SOURCE,
   ADMIN_HOME_SCREENS,
+  LEADER_SHIFT_CATEGORIES,
   announcementAuthorName,
   announcementCreateFields,
   announcementDraftProblem,
@@ -21,6 +24,7 @@ import {
   leaderShiftFromDoc,
   leaderTileWidth,
   leaderTimesheetFromDoc,
+  matchesLeaderCategoryFilter,
   mobileFirstName,
   myLeaderMetrics,
   navigateMessage,
@@ -268,4 +272,48 @@ test("announcement writes the fields AnnouncementService.create writes", () => {
   );
   assert.equal(announcementAuthorName(null), "");
   assert.deepEqual(showUntilBounds(local(2026, 12, 7, 15)), { min: "2026-12-07", max: "2027-12-08", initial: "2026-12-14" });
+});
+
+test("leader month read: the categories are every Flutter ShiftCategory except teaching", () => {
+  const enumSource = readFileSync(fileURLToPath(new URL("../../../../../lib/features/shift_management/enums/shift_enums.dart", import.meta.url)), "utf8");
+  const body = /enum ShiftCategory \{([^}]*)\}/.exec(enumSource)?.[1] ?? "";
+  const dartValues = body
+    .split("\n")
+    .map((line) => line.replace(/\/\/.*$/, "").trim().replace(/,$/, ""))
+    .filter(Boolean);
+  assert.ok(dartValues.includes("teaching"));
+  assert.deepEqual([...LEADER_SHIFT_CATEGORIES], dartValues.filter((value) => value !== "teaching"));
+  assert.ok(LEADER_SHIFT_CATEGORIES.length <= 30, "Firestore `in` takes at most 30 values");
+});
+
+test("leader month read: every duty the cards count passes the category filter; teaching never does", () => {
+  const start = ts(local(2026, 12, 3, 9));
+  const end = ts(local(2026, 12, 3, 10));
+  for (const category of LEADER_SHIFT_CATEGORIES) {
+    const data = { shift_category: category, teacher_id: "L1", shift_start: start, shift_end: end };
+    assert.equal(matchesLeaderCategoryFilter(data), true, category);
+    assert.notEqual(leaderShiftFromDoc("a", data), null, category);
+  }
+  // Classes the cards never count are not read either.
+  for (const data of [
+    { shift_category: "teaching", teacher_id: "L1", shift_start: start, shift_end: end },
+    { teacher_id: "L1", shift_start: start, shift_end: end },
+    { shift_category: null, teacher_id: "L1", shift_start: start, shift_end: end },
+    { shift_category: "", teacher_id: "L1", shift_start: start, shift_end: end },
+  ]) {
+    assert.equal(matchesLeaderCategoryFilter(data), false);
+    assert.equal(leaderShiftFromDoc("a", data), null);
+  }
+  // The filter is a superset on the remaining rules: a cancelled duty is read, then dropped.
+  const cancelled = { shift_category: "leadership", status: "cancelled", teacher_id: "L1", shift_start: start, shift_end: end };
+  assert.equal(matchesLeaderCategoryFilter(cancelled), true);
+  assert.equal(leaderShiftFromDoc("a", cancelled), null);
+});
+
+test("leader month read: live and archive queries both carry the category filter", () => {
+  const io = readFileSync(fileURLToPath(new URL("../../components/admin-embed/admin-home/adminHomeIo.ts", import.meta.url)), "utf8");
+  const fn = /async function monthLeaderShifts[\s\S]*?\n\}/.exec(io)?.[0] ?? "";
+  assert.match(fn, /where\("shift_category", "in", \[\.\.\.LEADER_SHIFT_CATEGORIES\]\)/);
+  assert.match(fn, /collection\(db, LIVE_SHIFTS\), \.\.\.range/);
+  assert.match(fn, /collection\(db, ARCHIVED_SHIFTS\), \.\.\.range/);
 });

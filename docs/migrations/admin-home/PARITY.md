@@ -20,10 +20,10 @@ Result key: **pass** = same behaviour; **differs** = changed on purpose (reason 
 | H-12 | pass | Prod check 5/5; dev 5 rows. |
 | H-13 | pass | Prod check 5/5; dev 3 rows. |
 | H-14 | not tested | Loading/error/empty branches follow Flutter's code one for one, but a failing card query was not produced in the browser. |
-| H-15 | pass | Prod check: students 2/2; teachers hidden in both (the `teacher_applications` status + `submitted_at` index is missing, so the Flutter stream fails and hides the section; the page does the same). Dev: 5 students, teacher section hidden. |
+| H-15 | pass | Prod check: students 2/2; teachers hidden in both until the `teacher_applications` (status, submitted_at desc) index is deployed (the query fails without it and both apps hide the section; the index is now in `firestore.indexes.json`). Dev: 5 students, teacher section hidden. |
 | H-16 | differs | Prod 18/18, dev 1. Counted with `count()` instead of reading the whole collection: same number, one aggregate read. |
 | H-17 | pass | Messages carry source + frame + screen index; Flutter checks the origin, frame and a whitelist (3, 6, 7, 11, 16, 17, 24, 28), then calls `_onItemTapped`, so the role refusal is unchanged. |
-| H-18 | differs | Same month read of live + archive shifts and the same timesheet batches (prod: 1159 classes, 113 leader duties, 7 timesheets in both). The two shift reads and the timesheet batches run in parallel instead of one after another. |
+| H-18 | differs | Same month read of live + archive leader duties (`shift_category in` the non-teaching categories, in both apps) and the same timesheet batches (prod 2026-12-07: 113 documents read instead of 1159; same 113 duties, 8 timesheets and leader rows for December, November and September). The two shift reads and the timesheet batches run in parallel instead of one after another. |
 | H-19 | pass | Prod: 7 leaders, completed 7, absences 14, late 4, states 0/0/0/6/1, row order identical; unit. |
 | H-20 | pass | Dev values correct; "Open time clock" switched the sidebar to Time Clock. |
 | H-21 | pass | Dev: two leader rows with the right lines and pills; stacked layout in the preview. |

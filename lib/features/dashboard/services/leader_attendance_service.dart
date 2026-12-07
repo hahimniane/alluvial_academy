@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:alluwalacademyadmin/core/services/shift_archive_reader.dart';
+import 'package:alluwalacademyadmin/features/shift_management/enums/shift_enums.dart';
 
 enum LeaderLiveAttendanceState {
   working,
@@ -65,6 +66,17 @@ class LeaderAttendanceSummary {
 
 class LeaderAttendanceService {
   static const Duration lateTolerance = Duration(minutes: 5);
+
+  /// The `shift_category` values of leader duties: every category except
+  /// teaching. The month read asks Firestore for these only instead of every
+  /// class of the month (about a tenth of the documents); the loop below
+  /// still applies the full rule. Same list as LEADER_SHIFT_CATEGORIES in
+  /// apps/web/src/lib/adminHome.ts.
+  static final List<String> leaderShiftCategories = ShiftCategory.values
+      .where((category) => category != ShiftCategory.teaching)
+      .map((category) => category.name)
+      .toList(growable: false);
+
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
   static Future<List<LeaderAttendanceSummary>> loadMonthly({
@@ -74,11 +86,13 @@ class LeaderAttendanceService {
     final monthStart = DateTime(now.year, now.month);
     final monthEnd = DateTime(now.year, now.month + 1);
 
-    // Live and archived classes, so a month is complete after archiving.
+    // Live and archived leader duties, so a month is complete after
+    // archiving.
     final shiftDocs = await ShiftArchiveReader.inRange(
       start: Timestamp.fromDate(monthStart),
       end: Timestamp.fromDate(monthEnd),
       endInclusive: false,
+      shiftCategories: leaderShiftCategories,
       firestore: _firestore,
     );
 
