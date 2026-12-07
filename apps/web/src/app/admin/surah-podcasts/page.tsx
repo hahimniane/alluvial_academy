@@ -1,6 +1,6 @@
 "use client";
 
-import { SurahPodcastsAdmin } from "@/components/SurahPodcastsAdmin";
+import { SurahPodcastsAdmin } from "@/components/admin-embed/surah-podcasts/SurahPodcastsAdmin";
 
 export default function SurahPodcastsPage() {
   return <SurahPodcastsAdmin />;

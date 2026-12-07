@@ -18,6 +18,10 @@ export const ADMIN_CUTOVER_DOCS = {
   noShowAlerts: "admin_no_show_alerts_web_cutover",
   sendNotification: "admin_send_notification_web_cutover",
   timesheetReview: "admin_timesheet_review_web_cutover",
+  studentProgress: "admin_student_progress_web_cutover",
+  studentAttendance: "admin_student_attendance_web_cutover",
+  classRecordings: "admin_class_recordings_web_cutover",
+  surahPodcasts: "admin_surah_podcasts_web_cutover",
 } as const;
 
 export type AdminCutoverScreen = keyof typeof ADMIN_CUTOVER_DOCS;

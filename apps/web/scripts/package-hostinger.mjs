@@ -70,6 +70,10 @@ for (const embeddedRoute of [
   ["admin", "no-show-alerts"],
   ["admin", "notifications"],
   ["admin", "timesheets"],
+  ["admin", "student-progress"],
+  ["admin", "student-attendance"],
+  ["admin", "recordings"],
+  ["admin", "surah-podcasts"],
   ["teacher", "job-board"],
 ]) {
   await writeFile(

@@ -381,11 +381,28 @@ class _DashboardPageState extends State<DashboardPage> {
       case 24:
         return AdminAllSubmissionsEntry(key: ValueKey(_refreshTrigger));
       case 25:
-        return const StudentProgressScreen();
+        // Students reach Progress; only switched-on web admins get Next.js.
+        return AdminWebPageEntry(
+          cutoverDocId: AdminWebCutover.studentProgress,
+          webPath: '/admin/student-progress/',
+          flutterScreen: (_) => const StudentProgressScreen(),
+        );
       case 26:
-        return const ClassRecordingsScreen();
+        // Every role reaches Recordings; only switched-on web admins get the
+        // Next.js page.
+        return AdminWebPageEntry(
+          cutoverDocId: AdminWebCutover.classRecordings,
+          webPath: '/admin/recordings/',
+          flutterScreen: (_) => const ClassRecordingsScreen(),
+        );
       case 27:
-        return const SurahPodcastScreen();
+        // Admins, teachers and students reach Surah Podcasts; only
+        // switched-on web admins get the Next.js page.
+        return AdminWebPageEntry(
+          cutoverDocId: AdminWebCutover.surahPodcasts,
+          webPath: '/admin/surah-podcasts/',
+          flutterScreen: (_) => const SurahPodcastScreen(),
+        );
       case 28:
         return _publicSiteCmsEntry();
       case 30:
@@ -418,7 +435,11 @@ class _DashboardPageState extends State<DashboardPage> {
         // Adult-student payment history.
         return PaymentHistoryScreen(parentId: _currentUserId);
       case 34:
-        return const AdminStudentAttendanceScreen();
+        return AdminWebPageEntry(
+          cutoverDocId: AdminWebCutover.studentAttendance,
+          webPath: '/admin/student-attendance/',
+          flutterScreen: (_) => const AdminStudentAttendanceScreen(),
+        );
       case 35:
         return const AdminQuizReviewScreen();
       case 36:

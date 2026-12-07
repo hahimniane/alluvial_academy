@@ -41,6 +41,20 @@ class AdminWebCutover {
   /// Timesheet Review (dashboard case 7).
   static const String timesheetReview = 'admin_timesheet_review_web_cutover';
 
+  /// Student Progress (dashboard case 25; the student menu's Progress item).
+  static const String studentProgress = 'admin_student_progress_web_cutover';
+
+  /// Student Attendance (dashboard case 34).
+  static const String studentAttendance =
+      'admin_student_attendance_web_cutover';
+
+  /// Class Recordings (dashboard case 26; teachers, students and parents
+  /// reach it too).
+  static const String classRecordings = 'admin_class_recordings_web_cutover';
+
+  /// Surah Podcasts (dashboard case 27; teachers and students reach it too).
+  static const String surahPodcasts = 'admin_surah_podcasts_web_cutover';
+
   static final Map<String, bool> _cache = {};
 
   /// Whether [adminId] gets the Next.js page behind [docId] on this device.
