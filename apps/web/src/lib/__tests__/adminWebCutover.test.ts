@@ -20,6 +20,7 @@ test("switch opens for all or for a listed admin", () => {
 
 test("each screen has its own switch, matching the Dart ids", () => {
   assert.deepEqual(Object.values(ADMIN_CUTOVER_DOCS).sort(), [
+    "admin_bayanah_web_cutover",
     "admin_chat_web_cutover",
     "admin_class_recordings_web_cutover",
     "admin_curriculum_books_web_cutover",
@@ -27,7 +28,9 @@ test("each screen has its own switch, matching the Dart ids", () => {
     "admin_home_web_cutover",
     "admin_no_show_alerts_web_cutover",
     "admin_public_site_cms_web_cutover",
+    "admin_quiz_review_web_cutover",
     "admin_send_notification_web_cutover",
+    "admin_settings_web_cutover",
     "admin_student_attendance_web_cutover",
     "admin_student_progress_web_cutover",
     "admin_surah_podcasts_web_cutover",

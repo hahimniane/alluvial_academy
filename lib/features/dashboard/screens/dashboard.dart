@@ -32,6 +32,7 @@ import '../../shift_management/screens/teacher_shift_screen.dart';
 import '../../website_management/public_site_cms/public_site_cms_screen.dart';
 import '../../../core/web_cutover/admin_web_cutover.dart';
 import '../../../core/web_cutover/admin_web_page_entry.dart';
+import '../../../core/web_cutover/admin_web_page_frame.dart';
 import '../../zoom/screens/zoom_screen.dart';
 import '../../notifications/screens/send_notification_screen.dart';
 import '../../enrollment_management/screens/admin_student_applicants_web_frame.dart';
@@ -64,6 +65,8 @@ import '../../parent/screens/parent_invoices_screen.dart';
 import '../../parent/screens/payment_history_screen.dart';
 import '../../quiz/screens/admin_quiz_review_screen.dart';
 import '../../quiz/screens/bayanah_admin_screen.dart';
+import '../../quiz/screens/admin_quiz_competition_screen.dart';
+import '../../shift_management/screens/mobile_classes_access_screen.dart';
 import '../../quiz/screens/quiz_home_screen.dart';
 
 import '../widgets/custom_sidebar.dart';
@@ -368,7 +371,16 @@ class _DashboardPageState extends State<DashboardPage> {
         // the Next.js screen in this content area; everyone else keeps Flutter.
         return const AdminTeacherApplicantsEntry();
       case 18:
-        return const AdminSettingsScreen();
+        // "Manage teachers" stays the Flutter screen, opened full screen from
+        // the Next.js page as the Flutter screen pushed it.
+        return AdminWebPageEntry(
+          cutoverDocId: AdminWebCutover.settings,
+          webPath: '/admin/settings/',
+          flutterScreen: (_) => const AdminSettingsScreen(),
+          webScreens: {
+            'mobileClassesAccess': (_, __) => const MobileClassesAccessScreen(),
+          },
+        );
       case 19:
         return const AdminAuditScreen();
       case 20:
@@ -448,7 +460,16 @@ class _DashboardPageState extends State<DashboardPage> {
           flutterScreen: (_) => const AdminStudentAttendanceScreen(),
         );
       case 35:
-        return const AdminQuizReviewScreen();
+        // Teacher reviewers reach this index too and keep Flutter. The
+        // competition screen stays Flutter, opened full screen from the page.
+        return AdminWebPageEntry(
+          cutoverDocId: AdminWebCutover.quizReview,
+          webPath: '/admin/quiz-review/',
+          flutterScreen: (_) => const AdminQuizReviewScreen(),
+          webScreens: {
+            'quizCompetition': (_, __) => const AdminQuizCompetitionScreen(),
+          },
+        );
       case 36:
         return const QuizHomeScreen();
       case 37:
@@ -458,7 +479,24 @@ class _DashboardPageState extends State<DashboardPage> {
           flutterScreen: (_) => const DecisionHistoryScreen(),
         );
       case 38:
-        return const BayanahAdminScreen();
+        // An event opens full screen (as BayanahEventScreen did), showing the
+        // Next.js event page.
+        return AdminWebPageEntry(
+          cutoverDocId: AdminWebCutover.bayanah,
+          webPath: '/admin/bayanah/',
+          flutterScreen: (_) => const BayanahAdminScreen(),
+          webScreens: {
+            'bayanahEvent': (_, params) => Scaffold(
+                  body: AdminWebPageFrame(
+                    path: '/admin/bayanah/',
+                    query: {
+                      'view': 'event',
+                      'eventId': params['eventId'] ?? '',
+                    },
+                  ),
+                ),
+          },
+        );
       case 40:
         // Offered classes and leadership duties, for a leader to take.
         return const AvailableShiftsScreen();
