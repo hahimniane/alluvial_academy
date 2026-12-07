@@ -89,4 +89,23 @@ void main() {
       expect(await AdminWebCutover.shouldUseWebPage(id, 'a1'), isFalse);
     }
   });
+
+  test('student and content screens each have their own switch', () async {
+    AdminWebCutover.reset();
+    final ids = {
+      AdminWebCutover.studentProgress,
+      AdminWebCutover.studentAttendance,
+      AdminWebCutover.classRecordings,
+      AdminWebCutover.surahPodcasts,
+    };
+    expect(ids, {
+      'admin_student_progress_web_cutover',
+      'admin_student_attendance_web_cutover',
+      'admin_class_recordings_web_cutover',
+      'admin_surah_podcasts_web_cutover',
+    });
+    for (final id in ids) {
+      expect(await AdminWebCutover.shouldUseWebPage(id, 'a1'), isFalse);
+    }
+  });
 }

@@ -1,7 +1,7 @@
 "use client";
 
-import { RecordingsAdmin } from "@/components/RecordingsAdmin";
+import { ClassRecordingsAdmin } from "@/components/admin-embed/recordings/ClassRecordingsAdmin";
 
 export default function RecordingsPage() {
-  return <RecordingsAdmin />;
+  return <ClassRecordingsAdmin />;
 }

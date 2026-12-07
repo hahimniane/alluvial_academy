@@ -328,7 +328,7 @@ export default function ParentRecordingsPage() {
 }
 
 /** C-205: names (and e-mail / phone for search) of every teacher and child, ten ids per read. */
-async function resolvePeople(recordings: ParentRecording[]): Promise<People> {
+export async function resolvePeople(recordings: ParentRecording[]): Promise<People> {
   const people: People = {};
   try {
     for (const ids of chunk(peopleToResolve(recordings), 10)) {
@@ -341,11 +341,11 @@ async function resolvePeople(recordings: ParentRecording[]): Promise<People> {
   return people;
 }
 
-function List({ children }: { children: ReactNode }) {
+export function List({ children }: { children: ReactNode }) {
   return <div className="grid gap-2.5 px-4 pb-6 pt-2">{children}</div>;
 }
 
-function LevelCard({ title, subtitle, tertiary, icon: Icon, color, onClick }: { title: string; subtitle: string; tertiary?: string | null; icon: LucideIcon; color: string; onClick: () => void }) {
+export function LevelCard({ title, subtitle, tertiary, icon: Icon, color, onClick }: { title: string; subtitle: string; tertiary?: string | null; icon: LucideIcon; color: string; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -365,7 +365,7 @@ function LevelCard({ title, subtitle, tertiary, icon: Icon, color, onClick }: { 
   );
 }
 
-function Fragments({
+export function Fragments({
   shift,
   now,
   expandedId,
@@ -458,7 +458,7 @@ function Badge({ icon: Icon, color, children }: { icon: LucideIcon; color: strin
   );
 }
 
-function EmptyState({ icon: Icon, title, subtitle }: { icon: LucideIcon; title: string; subtitle: string }) {
+export function EmptyState({ icon: Icon, title, subtitle }: { icon: LucideIcon; title: string; subtitle: string }) {
   return (
     <div className="flex flex-1 items-center justify-center p-8">
       <div className="flex flex-col items-center rounded-2xl bg-white p-7 text-center shadow-[0_4px_10px_rgba(0,0,0,0.04)]">

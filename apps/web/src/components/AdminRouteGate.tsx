@@ -9,7 +9,7 @@ import { FlutterRedirect } from "@/components/FlutterRedirect";
  * here render natively; everything else under /admin/ still forwards to the
  * Flutter app.
  */
-const NATIVE_ADMIN_PREFIXES = ["/admin/shifts", "/admin/student-applicants", "/admin/finance", "/admin/users", "/admin/teacher-applicants", "/admin/tasks", "/admin/all-submissions", "/admin/form-builder", "/admin/public-site-cms", "/admin/curriculum-books", "/admin/decision-history", "/admin/no-show-alerts", "/admin/notifications", "/admin/timesheets"];
+const NATIVE_ADMIN_PREFIXES = ["/admin/shifts", "/admin/student-applicants", "/admin/finance", "/admin/users", "/admin/teacher-applicants", "/admin/tasks", "/admin/all-submissions", "/admin/form-builder", "/admin/public-site-cms", "/admin/curriculum-books", "/admin/decision-history", "/admin/no-show-alerts", "/admin/notifications", "/admin/timesheets", "/admin/student-progress", "/admin/student-attendance", "/admin/recordings", "/admin/surah-podcasts"];
 
 export function AdminRouteGate({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "";
