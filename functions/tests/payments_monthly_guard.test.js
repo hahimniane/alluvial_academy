@@ -25,7 +25,7 @@ jest.mock('../services/email/senders', () => ({
 const admin = require('firebase-admin');
 const {createInvoice} = require('../handlers/payments');
 
-const buildDb = ({existing = [], closedMonths = []}) => {
+const buildDb = ({existing = [], closedMonths = [], grant = null}) => {
   const writes = [];
   const invoiceQueries = [];
   const invoiceRef = {kind: 'invoice', id: 'new_invoice'};
@@ -58,6 +58,7 @@ const buildDb = ({existing = [], closedMonths = []}) => {
         };
       }
       if (name === 'invoice_counters') return {doc: () => counterRef};
+      if (name === 'family_access_grants') return {doc: (id) => ({kind: 'grant', id})};
       if (name === 'recurring_billing_plans') return {doc: () => ({kind: 'plan'}), where: () => ({where: () => ({kind: 'plans_q'})})};
       if (name === 'decision_audits') {
         return {
@@ -75,6 +76,7 @@ const buildDb = ({existing = [], closedMonths = []}) => {
           }
           if (ref.kind === 'counter') return {exists: true, data: () => ({next: 477})};
           if (ref.kind === 'plans_q') return {docs: []};
+          if (ref.kind === 'grant') return {exists: !!grant, data: () => grant};
           throw new Error(`Unexpected transaction read: ${ref.kind}`);
         },
         set: (ref, data) => writes.push({ref, data}),
@@ -200,5 +202,24 @@ describe('createInvoice monthly duplicate guard', () => {
     const db = buildDb({existing: [], closedMonths: ['2026-10']});
     admin.firestore.mockReturnValue(db);
     await expect(createInvoice(monthlyRequest())).resolves.toMatchObject({success: true});
+  });
+
+  test('a family given access ahead of time keeps it on a new invoice', async () => {
+    const until = new Date('2026-11-30T12:00:00Z');
+    const db = buildDb({existing: [], grant: {until: {toDate: () => until}, granted_by: 'admin_2'}});
+    admin.firestore.mockReturnValue(db);
+    await createInvoice(monthlyRequest());
+    const created = db.writes.find((w) => w.ref.kind === 'invoice').data;
+    expect(created.access_cutoff_date.toDate()).toEqual(until);
+    expect(created.access_extended_by).toBe('admin_2');
+  });
+
+  test('without a grant the cutoff is the day after the due date', async () => {
+    const db = buildDb({existing: []});
+    admin.firestore.mockReturnValue(db);
+    await createInvoice(monthlyRequest());
+    const created = db.writes.find((w) => w.ref.kind === 'invoice').data;
+    expect(created.access_cutoff_date.toDate()).toEqual(new Date('2026-11-02T12:00:00Z'));
+    expect(created.access_extended_at).toBeUndefined();
   });
 });

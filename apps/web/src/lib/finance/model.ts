@@ -14,6 +14,7 @@ export const FIN = {
   adminPayTerms: "admin_pay_terms",
   familyBilling: "family_billing",
   familyCredits: "family_credits",
+  accessGrants: "family_access_grants",
   bankTransactions: "bank_transactions",
   knownPayers: "known_payers",
   paymentProofs: "payment_proofs",

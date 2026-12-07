@@ -8,7 +8,7 @@ import { useFinance } from "@/components/finance/FinanceShell";
 import { db, functions } from "@/lib/firebase";
 import { financeHref } from "@/lib/finance/links";
 import { DEFAULT_SETTINGS, type FinanceSettings } from "@/lib/finance/model";
-import { NUMERIC_SETTINGS, ordinal, parseNumericSetting, type NumericSettingKey } from "@/lib/finance/settings";
+import { NUMERIC_SETTINGS, ordinal, overdueDayNote, parseNumericSetting, type NumericSettingKey } from "@/lib/finance/settings";
 import { errorMessage } from "@/lib/finance/summaryClient";
 
 type SwitchKey = "auto_billing_enabled" | "parent_messages_enabled";
@@ -190,6 +190,7 @@ export function FinanceSettingsPage() {
                   className={`h-11 rounded-lg border px-2.5 text-sm font-normal ${err ? "border-red-500" : "border-slate-300"}`}
                 />
                 <span id={`fin-${s.key}-hint`} className={`font-normal ${err ? "text-red-700" : "text-slate-600"}`}>{err ?? s.hint}</span>
+                {!err && s.key === "due_day" && overdueDayNote(value) ? <span className="font-semibold text-slate-800">{overdueDayNote(value)}</span> : null}
               </label>
             );
           })}

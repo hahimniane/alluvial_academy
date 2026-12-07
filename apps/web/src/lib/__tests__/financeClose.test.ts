@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { canClose, closeChecklist, lastDay } from "../finance/closeChecks.ts";
 import { financeHref } from "../finance/links.ts";
-import { financeMonthBounds, isFinanceMonth, monthFromParam } from "../finance/months.ts";
-import { NUMERIC_SETTINGS, ordinal, parseNumericSetting } from "../finance/settings.ts";
+import { financeMonthBounds, isFinanceMonth, monthFromParam, pickerMonths } from "../finance/months.ts";
+import { NUMERIC_SETTINGS, ordinal, overdueDayNote, parseNumericSetting } from "../finance/settings.ts";
 import type { MonthSummary } from "../finance/summary.ts";
 
 function summary(over: Partial<MonthSummary> = {}): MonthSummary {
@@ -121,4 +121,21 @@ test("finance month bounds are New York midnights across daylight saving time", 
   const fallBack = financeMonthBounds("2026-11");
   assert.equal(fallBack.start.toISOString(), "2026-11-01T04:00:00.000Z");
   assert.equal(fallBack.end.toISOString(), "2026-12-01T05:00:00.000Z");
+});
+
+test("the overdue day is the day after the due day", () => {
+  assert.equal(overdueDayNote("14"), "Overdue, and class access stops, from the 15th.");
+  assert.equal(overdueDayNote("4"), "Overdue, and class access stops, from the 5th.");
+  assert.equal(overdueDayNote("1"), "Overdue, and class access stops, from the 2nd.");
+  assert.equal(overdueDayNote("28"), "Overdue, and class access stops, from the next day.");
+  assert.equal(overdueDayNote("31"), null);
+  assert.equal(overdueDayNote(""), null);
+});
+
+test("the Month picker offers the next two months as well as the past year", () => {
+  const months = pickerMonths("2026-12");
+  assert.equal(months.length, 15);
+  assert.equal(months[0], "2025-12");
+  assert.deepEqual(months.slice(-3), ["2026-12", "2027-01", "2027-02"]);
+  assert.deepEqual(pickerMonths("2026-12", 1, 0), ["2026-11", "2026-12"]);
 });

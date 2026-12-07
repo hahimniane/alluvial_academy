@@ -28,6 +28,7 @@ const {loadBillingSettings} = require('../utils/finance_billing_gate');
 const payLinks = require('../services/payment_links');
 const math = require('../utils/finance_billing_math');
 const {isArchivedStudent} = require('../utils/archived_student');
+const accessGrants = require('../utils/access_grants');
 
 const COMPLETED_STATUSES = new Set(['completed', 'fullyCompleted', 'partiallyCompleted']);
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -177,9 +178,12 @@ const writeCreditUses = ({tx, db, deps, uses, credits, invoiceId, actor}) => {
 
 // ---------------------------------------------------------------- the invoice document
 
-const invoiceDocument = ({deps, number, parentId, studentIds, settle, kind, month, due, now, extra}) => {
+const invoiceDocument = ({deps, number, parentId, studentIds, settle, kind, month, due, now, extra, grant = null}) => {
   const {Timestamp} = deps;
-  const accessCutoff = new Date(due.getTime() + DAY_MS);
+  // Access stops the day after the due date, unless finance staff already
+  // gave the family access to a later day ("Extend access…").
+  const applied = accessGrants.cutoffWithGrant(new Date(due.getTime() + DAY_MS), grant);
+  const accessCutoff = applied.cutoff;
   const total = settle.total;
   return {
     invoice_number: number,
@@ -212,6 +216,7 @@ const invoiceDocument = ({deps, number, parentId, studentIds, settle, kind, mont
     updated_at: deps.FieldValue.serverTimestamp(),
     ...SYSTEM_ACTOR,
     ...payLinks.newPayLinkFields('system'),
+    ...accessGrants.grantedFields(applied, grant, deps.FieldValue.serverTimestamp()),
     ...extra,
   };
 };
@@ -233,7 +238,7 @@ const createMonthlyInvoice = async ({deps, parentId, month, settings, attended =
   const fbRef = db.collection('family_billing').doc(parentId);
 
   return db.runTransaction(async (tx) => {
-    const [invoiceSnap, fbSnap] = await tx.getAll(invoiceRef, fbRef);
+    const [invoiceSnap, fbSnap, grantSnap] = await tx.getAll(invoiceRef, fbRef, accessGrants.grantRef(db, parentId));
     if (invoiceSnap.exists) return {created: false, reason: 'invoice_exists', invoiceId};
     if (!fbSnap.exists) return {created: false, reason: 'no_family_billing', invoiceId};
     const fb = fbSnap.data() || {};
@@ -282,6 +287,7 @@ const createMonthlyInvoice = async ({deps, parentId, month, settings, attended =
         due,
         now,
         extra: {monthly_amount: amount, scheduled_issue_date: math.monthlyIssueDateString(month, settings.issue_day)},
+        grant: accessGrants.grantFromSnap(grantSnap),
       })
     );
     writeCreditUses({tx, db, deps, uses: settle.credit_uses, credits, invoiceId, actor: 'system'});
@@ -333,10 +339,11 @@ const issueFirstInvoice = async ({
   const dueDays = settings.first_invoice_due_days;
 
   const result = await db.runTransaction(async (tx) => {
-    const [invoiceSnap, fbSnap, studentSnap] = await tx.getAll(
+    const [invoiceSnap, fbSnap, studentSnap, grantSnap] = await tx.getAll(
       invoiceRef,
       fbRef,
-      db.collection('users').doc(studentId)
+      db.collection('users').doc(studentId),
+      accessGrants.grantRef(db, parentId)
     );
     if (invoiceSnap.exists) {
       const cancelled = str(invoiceSnap.data().status).toLowerCase() === 'cancelled';
@@ -383,6 +390,7 @@ const issueFirstInvoice = async ({
           classes_left: classesLeft,
           ...(actor.uid === 'system' ? {} : {created_by: actor.uid, created_by_name: actor.name, created_by_email: actor.email || '', created_by_kind: 'person'}),
         },
+        grant: accessGrants.grantFromSnap(grantSnap),
       })
     );
 

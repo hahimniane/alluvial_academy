@@ -383,6 +383,27 @@ describe('monthly generation', () => {
     expect(again).toMatchObject({created: false, reason: 'invoice_exists'});
   });
 
+  test('a family given access ahead of time keeps it on the new invoice', async () => {
+    const s = families();
+    s.family_access_grants = {
+      parent_1: {parent_id: 'parent_1', until: ts('2026-11-30T12:00:00Z'), granted_at: ts('2026-10-20T15:00:00Z'), granted_by: 'admin_1'},
+      // A grant that ends before the invoice's own cutoff changes nothing.
+      parent_2: {parent_id: 'parent_2', until: ts('2026-10-31T12:00:00Z'), granted_at: ts('2026-10-20T15:00:00Z'), granted_by: 'admin_1'},
+    };
+    const deps = makeDeps(s, '2026-10-25T10:00:00Z');
+    await run(deps);
+
+    const one = deps.db.store.invoices['monthly_parent_1_2026-11'];
+    expect(one.due_date.toDate().toISOString()).toBe('2026-11-01T04:00:00.000Z');
+    expect(one.access_cutoff_date.toDate().toISOString()).toBe('2026-11-30T12:00:00.000Z');
+    expect(one.access_extended_by).toBe('admin_1');
+    expect(one.access_extended_at.toDate().toISOString()).toBe('2026-10-20T15:00:00.000Z');
+
+    const two = deps.db.store.invoices['monthly_parent_2_2026-11'];
+    expect(two.access_cutoff_date.toDate().toISOString()).toBe('2026-11-02T04:00:00.000Z');
+    expect(two.access_extended_at).toBeUndefined();
+  });
+
   test('uses the amount in force for that month, not an amount set later', async () => {
     const s = families();
     s.family_billing.parent_1 = {
