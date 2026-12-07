@@ -1224,7 +1224,7 @@ export function EditDialog({ initial, onClose, onSave, cancel = "Cancel" }: { in
     <Overlay onClose={onClose}>
       <div className="mx-4 rounded-2xl bg-white p-6 shadow-2xl">
         <h2 className="text-lg font-bold text-[#111827]">Edit Message</h2>
-        <textarea autoFocus value={value} onChange={(e) => setValue(e.target.value)} placeholder="Edit your message..." rows={4} className="mt-3 w-full rounded-xl border border-[#E5E7EB] p-3 text-sm outline-none focus:border-[#0386FF]" />
+        <textarea autoFocus value={value} onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)} onChange={(e) => setValue(e.target.value)} placeholder="Edit your message..." rows={4} className="mt-3 w-full rounded-xl border border-[#E5E7EB] p-3 text-sm outline-none focus:border-[#0386FF]" />
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-semibold text-[#6B7280] hover:bg-[#F3F4F6]">
             {cancel}

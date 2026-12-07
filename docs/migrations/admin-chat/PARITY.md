@@ -1,6 +1,6 @@
 # Admin Chat — parity record
 
-Tested 2026-12-07 on `alluwal-dev` with seeded fake users (a student and a second admin) and a seeded support thread holding one unread member message and one reply from the other admin, signed in as the dev test admin with the switch on (allowlist). The Next page ran from `next dev` at `/admin/chat/?embed=1`. Unit tests: `apps/web/src/lib/__tests__/adminChat.test.ts` (30) and `adminWebCutover.test.ts`; `test/core/web_cutover/admin_web_cutover_test.dart`. All seed and test data (users, threads, the test group, the switch doc) was deleted afterwards.
+Tested 2026-12-07 on `alluwal-dev` with seeded fake users (a student and a second admin) and a seeded support thread holding one unread member message and one reply from the other admin, signed in as the dev test admin with the switch on (allowlist). The Next page ran from `next dev` at `/admin/chat/?embed=1`. Unit tests: `apps/web/src/lib/__tests__/adminChat.test.ts` (30) and `adminWebCutover.test.ts`; `test/core/web_cutover/admin_web_cutover_test.dart`. A second pass the same day covered attachments, message actions and Block (files were handed to the page's own file inputs, as a picked file). All seed and test data (users, threads, the test group, uploads, the switch doc, the block-list change) was deleted afterwards.
 
 ## Production check (read-only)
 
@@ -10,9 +10,9 @@ One real admin, the one in the most chats, was picked. An independent JavaScript
 
 | Result | Count |
 |---|---|
-| pass | 15 |
+| pass | 23 |
 | differs on purpose | 5 |
-| untested in the browser (unit or code only) | 9 |
+| untested in the browser (code only) | 1 |
 | **total** | **29** |
 
 ## Behaviour
@@ -33,18 +33,18 @@ One real admin, the one in the most chats, was picked. An independent JavaScript
 | C-203 | pass | Dev Firestore: opening marked the member message `is_read: true`, left the other admin's reply unread, wrote `last_read_by.{uid}` |
 | C-204 | pass | Dev: "Checking chat permissions…" then allowed, strip "Administrator" (direct) and "Admin Support" (support thread). Locked state checked in code only |
 | C-205 | differs on purpose | Enter sends, Shift+Enter adds a line (Flutter web adds a line on Enter). No mic button: Flutter web records but cannot upload; voice messages still play. Mentions ("All" + members) checked on dev |
-| C-206 | untested | Unit `messageActions`, `withinDeleteWindow`, `canDeleteForEveryone`, `deletePayload`, `toggledReaction`; menus reuse the parent chat sheets |
-| C-207 | pass | Dev: group menu (Clear Chat, Group Info, Edit Group, Add Members, Manage Members, Leave Group); Group Information and Manage Members (You / Creator tags) opened. Block / Unblock checked in code only |
-| C-208 | untested | Image / video viewers, document open and voice playback are the parent chat's components, live for parents |
+| C-206 | pass | Dev: right-click menu (React, Reply, Copy, Forward, Edit, Delete for text; no Copy/Edit on image and file), reaction sheet, edit dialog, delete sheet with "Delete for me" / "Delete for everyone" and the Undo toast. Writes in C-304–C-307 |
+| C-207 | pass | Dev: group menu (Clear Chat, Group Info, Edit Group, Add Members, Manage Members, Leave Group) with Group Information and Manage Members opened; direct menu (Clear Chat, Block User) with block and unblock confirmed |
+| C-208 | pass | Dev: image bubble with caption, full-screen image viewer, document bubble (name, "2.0 KB") linking to its download URL. Video and voice playback are the parent chat's components, untested here |
 | C-301 | pass | Dev Firestore: message and `last_message` keys identical to `ChatMessage.toMap`; new direct chat `{participants, chat_type: 'individual', created_at, updated_at, last_message}` |
 | C-302 | pass | Unit `resolveChatId` / `supportChatIdFor`; dev: reply landed in the support thread, direct chat id is the sorted pair |
-| C-303 | untested | Unit `uploadPlan`, `pickedImageName`, `downscaledSize` (Dart truncation: 4000×3000 → 1919×1440), `locationPayload` |
-| C-304 | untested | Unit `replyMetadata`, `forwardMetadata` |
-| C-305 | untested | Code: same fields and the same `last_message.content` rule |
-| C-306 | untested | Unit `deletePayload`; code for delete-for-me and the last-message refresh |
-| C-307 | untested | Unit `toggledReaction`; code refuses deleted messages |
+| C-303 | pass | Dev Firestore + Storage, image: a 2400×1200 PNG went up as `chat_images/<uid>/<ms>_scaled_<name>.png`, `image/png`, 1920×960, metadata `{file_url, file_name: '<ms>_scaled_<name>', file_size, mime_type, caption}`, content = caption — as `sendImageMessage` after the web image picker. Document: `chat_files/<uid>/<ms>_<name>`, no content type set (`application/octet-stream`, as `putData(bytes)`), metadata `{file_url, file_name, file_size}`, content "📎 <name>". Video and location: unit only |
+| C-304 | pass | Dev Firestore: reply `metadata.reply_to {message_id, content, sender_name}`; forward of a text gave `{forwarded: true, original_sender}`, forward of the image copied its metadata plus those two, same content and type, into the other admin's direct chat |
+| C-305 | pass | Dev Firestore: `content`, `is_edited: true`, `edited_at`; chat `last_message.content` updated (only that field), as Flutter. The edit box now opens with the cursor at the end, as Flutter's |
+| C-306 | pass | Dev Firestore: delete for me set `deleted_for_users.{uid}: true` and chat `visibility_updated_at.{uid}`; delete for everyone wrote the exact Flutter field set (`edited_at` removed) and `last_message` became the newest message doc, as `_refreshLastMessage` |
+| C-307 | pass | Dev Firestore: `reactions.{uid}: '❤️'` |
 | C-308 | differs on purpose | Clear Chat deletes in batches of 500. Flutter reuses one batch after committing it, so chats over 500 messages fail part-way |
-| C-309 | untested | Code: same arrayUnion / arrayRemove, including Flutter's habit of storing the chat id when blocking from a support thread |
+| C-309 | pass | Dev Firestore: Block added the student id to `users/{uid}.blocked_users`; the same menu item then offered Unblock, which removed it. The support-thread habit (storing the chat id) is kept, owner decision |
 | C-310 | pass | Dev Firestore: group doc keys identical (`group_description: ""` when empty, as Flutter), system message `{sender_id: 'system', sender_name: '', content, timestamp, is_read, message_type: 'system'}`; super_admin refused as in Flutter. Success toast shown |
 | C-311 | differs on purpose | Same writes and system messages. Group Info reads member names in batches of 30 (Flutter's single `whereIn` fails above 30 members); "Members added successfully!" shows green (Flutter shows this success in red) |
 | C-401 | differs on purpose | Same English/French as the ARB, held in `adminChatText.ts` because `fr.ts` already has other wording for "Recent Chats" / "Admin Support". One fix: French "Block" is "Bloquer" (ARB says "Bloc") |
@@ -58,17 +58,18 @@ One real admin, the one in the most chats, was picked. An independent JavaScript
 | New direct chat | participants, chat_type 'individual', created_at, updated_at, last_message | same | yes (dev) |
 | Support thread create/repair | participants [member, admin_support], chat_type 'admin_support', created_at, updated_at | same | yes (code) |
 | Mark read | messages is_read: true (incoming only); chat last_read_by.{uid} | same | yes (dev) |
-| Edit | content, is_edited, edited_at; last_message.content when last sender is editor | same | yes (code) |
-| Delete for me | deleted_for_users.{uid}; chat visibility_updated_at.{uid} | same | yes (code) |
-| Delete for everyone | content '', message_type 'deleted', metadata {}, reactions {}, is_edited false, edited_at deleted, deleted_for_everyone, deleted_by, deleted_by_name, deleted_by_admin, deleted_at | same | yes (unit) |
-| Reaction | reactions.{uid} = emoji / deleted | same | yes (code) |
+| Edit | content, is_edited, edited_at; last_message.content when last sender is editor | same | yes (dev) |
+| Delete for me | deleted_for_users.{uid}; chat visibility_updated_at.{uid} | same | yes (dev) |
+| Delete for everyone | content '', message_type 'deleted', metadata {}, reactions {}, is_edited false, edited_at deleted, deleted_for_everyone, deleted_by, deleted_by_name, deleted_by_admin, deleted_at | same | yes (dev) |
+| Reaction | reactions.{uid} = emoji / deleted | same | yes (dev) |
 | Clear chat | delete every message | same, batched by 500 | yes (C-308) |
-| Block / unblock | users/{uid}.blocked_users arrayUnion / arrayRemove | same | yes (code) |
+| Block / unblock | users/{uid}.blocked_users arrayUnion / arrayRemove | same | yes (dev) |
 | Create group | chat_type 'group', group_name, group_description, participants, admin_ids [uid], created_at, updated_at, created_by + system message | same | yes (dev) |
 | Group edits | group_name / group_description, participants, admin_ids + system message | same | yes (code) |
-| Uploads | Storage `chat_images` / `chat_videos` / `chat_files` paths, image content type `image/{ext}`, documents no content type | same | yes (unit) |
+| Uploads | Storage `chat_images/<uid>/<ms>_<name>` (`image/{ext}`), `chat_files/<uid>/<ms>_<name>` (no content type), `chat_videos/<uid>/video_<ms>_<name>` | same | images and files yes (dev), video (unit) |
+| Reply / forward | metadata.reply_to {message_id, content, sender_name}; forward = original metadata + forwarded, original_sender | same | yes (dev) |
 
-## Same quirks kept on purpose
+## Same quirks kept on purpose (owner decision 2026-12-07: keep as today, both apps)
 
 - The group-member picker hides the signed-in user by comparing the `email` field, which most user docs don't have, so the admin can appear in their own list (same as Flutter).
 - Forwarding to the `admin_support` row resolves to the chat id `admin_support`.
