@@ -57,6 +57,7 @@ await cp(nextOut, packageOut, { recursive: true, force: true });
 // nothing in DevTools to explain it. Every embedded route needs an entry here.
 for (const embeddedRoute of [
   ["admin", "shifts"],
+  ["admin", "tasks"],
   ["admin", "student-applicants"],
   ["admin", "finance"],
   ["admin", "users"],
