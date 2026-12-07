@@ -20,18 +20,8 @@ import {
   type BayanahQuestion,
 } from "@/lib/adminBayanah";
 import { TEAL } from "./BayanahAdmin";
-import { FilledBtn, Modal, Spinner, TextBtn } from "./ui";
+import { FIELD, FilledBtn, Modal, Spinner, TextBtn, ThemedField } from "./ui";
 
-const OUTLINED = "w-full rounded border border-[#79747E] bg-white px-3 text-base outline-none focus:border-2 focus:border-[#0386FF]";
-
-function Floating({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="relative block">
-      <span className="absolute -top-2 left-2.5 z-10 bg-white px-1 text-xs text-[#49454F]">{label}</span>
-      {children}
-    </label>
-  );
-}
 
 /** Add / edit one question (_QuestionDialog). */
 export function BayanahQuestionDialog({
@@ -122,9 +112,9 @@ export function BayanahQuestionDialog({
       }
     >
       <div className="pt-2">
-        <Floating label="Question">
-          <textarea rows={2} value={question} onChange={(e) => setQuestion(e.target.value)} className={`${OUTLINED} resize-none py-3`} />
-        </Floating>
+        <ThemedField label="Question">
+          <textarea rows={2} placeholder=" " value={question} onChange={(e) => setQuestion(e.target.value)} className={`${FIELD} resize-none py-3`} />
+        </ThemedField>
         <p className="mt-3 text-xs text-[#64748B]">Answer choices — tap the circle to mark the correct one</p>
         <div className="mt-1.5">
           {choices.map((choice, i) => (
@@ -134,18 +124,19 @@ export function BayanahQuestionDialog({
                 onClick={() => setCorrect(i)}
                 aria-label={`Mark choice ${i + 1} correct`}
                 aria-pressed={correct === i}
-                className="grid h-12 w-12 shrink-0 place-items-center rounded-full hover:bg-black/5"
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-full hover:bg-black/5"
               >
                 {correct === i ? <CheckCircle2 size={24} className="fill-[#16A34A] text-white" /> : <Circle size={24} className="text-[#CBD5E1]" />}
               </button>
               <div className="min-w-0 flex-1">
-                <Floating label={i < 2 ? `Choice ${i + 1}` : `Choice ${i + 1} (optional)`}>
+                <ThemedField label={i < 2 ? `Choice ${i + 1}` : `Choice ${i + 1} (optional)`}>
                   <input
+                    placeholder=" "
                     value={choice}
                     onChange={(e) => setChoices((prev) => prev.map((c, j) => (j === i ? e.target.value : c)))}
-                    className={`${OUTLINED} h-12`}
+                    className={`${FIELD} h-[38px]`}
                   />
-                </Floating>
+                </ThemedField>
               </div>
             </div>
           ))}
@@ -172,7 +163,7 @@ export function BayanahQuestionDialog({
               type="button"
               onClick={pickImage}
               disabled={uploading}
-              className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#79747E] px-6 text-sm font-medium text-[#0386FF] disabled:border-[#1D1B20]/10 disabled:text-[#1D1B20]/40"
+              className="inline-flex min-h-8 items-center gap-2 rounded-full border border-[#79747E] px-6 text-sm font-medium text-[#0386FF] disabled:border-[#1D1B20]/10 disabled:text-[#1D1B20]/40"
             >
               {uploading ? <Spinner size={14} /> : <ImageIcon size={18} aria-hidden />}
               {uploading ? "Uploading…" : "Add a picture (optional)"}
@@ -206,9 +197,9 @@ export function BayanahQuestionDialog({
           <span className="font-extrabold">{dartRound(seconds)}s</span>
         </div>
         <div className="mt-2">
-          <Floating label="Explanation shown after the reveal (optional)">
-            <input value={explanation} onChange={(e) => setExplanation(e.target.value)} className={`${OUTLINED} h-12`} />
-          </Floating>
+          <ThemedField label="Explanation shown after the reveal (optional)">
+            <input placeholder=" " value={explanation} onChange={(e) => setExplanation(e.target.value)} className={`${FIELD} h-[38px]`} />
+          </ThemedField>
         </div>
         {error ? <p className="mt-2.5 font-semibold text-[#B91C1C]">{error}</p> : null}
       </div>

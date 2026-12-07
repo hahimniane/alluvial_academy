@@ -17,7 +17,7 @@ import {
   type AiDraft,
 } from "@/lib/adminBayanah";
 import { TEAL } from "./BayanahAdmin";
-import { FilledBtn, Modal, Spinner, TextBtn } from "./ui";
+import { FIELD, FilledBtn, Modal, Spinner, TextBtn, ThemedField } from "./ui";
 
 const SELECT = "h-10 rounded border-b border-[#79747E] bg-transparent px-1 text-base outline-none focus:border-[#0386FF]";
 
@@ -93,16 +93,15 @@ export function BayanahAiDraftDialog({ eventId, durationMs, onClose }: { eventId
       }
     >
       <div className="pt-2">
-        <label className="relative block">
-          <span className="absolute -top-2 left-2.5 z-10 bg-white px-1 text-xs text-[#49454F]">What should the questions be about?</span>
+        <ThemedField label="What should the questions be about?">
           <textarea
             rows={2}
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
             placeholder="e.g. the life of Prophet Ibrahim, for our Bayanah"
-            className="w-full resize-none rounded border border-[#79747E] bg-white px-3 py-3 text-base outline-none focus:border-2 focus:border-[#0386FF]"
+            className={`${FIELD} resize-none py-3`}
           />
-        </label>
+        </ThemedField>
         <div className="mt-2.5 flex flex-wrap items-center gap-3">
           <select aria-label="How many questions" value={count} onChange={(e) => setCount(Number(e.target.value))} className={SELECT}>
             {AI_COUNTS.map((n) => (

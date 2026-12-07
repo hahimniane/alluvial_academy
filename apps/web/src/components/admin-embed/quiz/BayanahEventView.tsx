@@ -171,11 +171,11 @@ export function BayanahEventView({ eventId, onBack }: { eventId: string; onBack:
 
   return (
     <main className="flex h-screen flex-col bg-[#F8FAFC] text-[#1D1B20]">
-      <header className="flex h-16 shrink-0 items-center gap-1 bg-white px-1">
-        <button type="button" onClick={back} title="Back" aria-label="Back" className="grid h-12 w-12 place-items-center rounded-full text-[#1D1B20] hover:bg-black/5">
+      <header className="flex h-14 shrink-0 items-center bg-white pr-1">
+        <button type="button" onClick={back} title="Back" aria-label="Back" className="ml-2 grid h-10 w-10 shrink-0 place-items-center rounded-full text-[#1D1B20] hover:bg-black/5">
           <ArrowLeft size={24} />
         </button>
-        <h1 className="min-w-0 flex-1 truncate text-[22px] font-extrabold">{event?.title ?? "Bayanah"}</h1>
+        <h1 className="ml-6 min-w-0 flex-1 truncate text-lg font-extrabold">{event?.title ?? "Bayanah"}</h1>
         {event ? (
           <>
             <button
@@ -183,7 +183,7 @@ export function BayanahEventView({ eventId, onBack }: { eventId: string; onBack:
               onClick={() => setManualHide(!hidden)}
               title={hidden ? "Answers hidden — safe to share your screen" : "Answers visible — hide before sharing your screen"}
               aria-label={hidden ? "Answers hidden — safe to share your screen" : "Answers visible — hide before sharing your screen"}
-              className="grid h-12 w-12 place-items-center rounded-full hover:bg-black/5"
+              className="grid h-10 w-10 place-items-center rounded-full hover:bg-black/5"
               style={{ color: hidden ? TEAL : "#DC2626" }}
             >
               {hidden ? <EyeOff size={24} /> : <Eye size={24} />}
@@ -317,7 +317,7 @@ function HostButton({ children, onClick, disabled, color, icon }: { children: Re
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-full px-6 text-sm font-medium text-white disabled:bg-[#1D1B20]/10 disabled:text-[#1D1B20]/40"
+      className="inline-flex min-h-8 w-full items-center justify-center gap-2 rounded-full px-6 text-sm font-medium text-white disabled:bg-[#1D1B20]/10 disabled:text-[#1D1B20]/40"
       style={disabled ? undefined : { backgroundColor: color }}
     >
       {icon}
@@ -391,7 +391,7 @@ function HostPanel({ event: e, players, busy, now, autoReveal, setAutoReveal, ru
                   type="button"
                   disabled={busy || !open || !revealable}
                   onClick={() => void run(() => call(BAYANAH_CALLABLES.reveal, { eventId }).then(() => undefined))}
-                  className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-full border border-[#79747E] px-4 text-sm font-medium text-[#0386FF] disabled:border-[#1D1B20]/10 disabled:text-[#1D1B20]/40"
+                  className="inline-flex min-h-8 flex-1 items-center justify-center gap-2 rounded-full border border-[#79747E] px-4 text-sm font-medium text-[#0386FF] disabled:border-[#1D1B20]/10 disabled:text-[#1D1B20]/40"
                 >
                   <Eye size={18} aria-hidden />
                   {revealable ? "Reveal" : "Reveal (wait)"}
@@ -439,7 +439,7 @@ function HostPanel({ event: e, players, busy, now, autoReveal, setAutoReveal, ru
                 type="button"
                 disabled={busy}
                 onClick={() => void run(() => call(BAYANAH_CALLABLES.setStatus, { eventId, status: "ended" }).then(() => undefined))}
-                className="mt-2 inline-flex min-h-10 items-center gap-2 rounded-full px-3 text-sm font-medium text-[#0386FF] hover:bg-black/5 disabled:text-[#1D1B20]/40"
+                className="mt-2 inline-flex min-h-8 items-center gap-2 rounded-full px-3 text-sm font-medium text-[#0386FF] hover:bg-black/5 disabled:text-[#1D1B20]/40"
               >
                 <SquareStop size={18} aria-hidden />
                 End game

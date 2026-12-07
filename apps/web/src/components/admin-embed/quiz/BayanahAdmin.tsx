@@ -20,7 +20,7 @@ import { AccessPrompt } from "../AccessPrompt";
 import { openFlutterScreen } from "../flutterBridge";
 import { useEmbeddedAdmin } from "../useEmbeddedAdmin";
 import { BayanahEventView } from "./BayanahEventView";
-import { FilledBtn, Modal, Spinner, TextBtn } from "./ui";
+import { FIELD, FilledBtn, Modal, Spinner, TextBtn, ThemedField } from "./ui";
 
 export const TEAL = "#0E7490";
 export const INK = "#0F172A";
@@ -68,14 +68,14 @@ function BayanahList() {
 
   return (
     <main className="flex h-screen flex-col bg-[#F8FAFC] text-[#1D1B20]">
-      <header className="flex h-16 shrink-0 items-center bg-white pl-4 pr-1">
-        <h1 className="flex-1 truncate text-[22px] font-extrabold">Bayanah live game</h1>
+      <header className="flex h-14 shrink-0 items-center bg-white pl-4 pr-1">
+        <h1 className="flex-1 truncate text-lg font-extrabold">Bayanah live game</h1>
         <button
           type="button"
           onClick={() => setCreating(true)}
           title="New event"
           aria-label="New event"
-          className="grid h-12 w-12 place-items-center rounded-full text-[#49454F] hover:bg-black/5"
+          className="grid h-10 w-10 place-items-center rounded-full text-[#49454F] hover:bg-black/5"
         >
           <CirclePlus size={24} />
         </button>
@@ -94,7 +94,7 @@ function BayanahList() {
               <button
                 type="button"
                 onClick={() => setCreating(true)}
-                className="mt-3.5 inline-flex min-h-10 items-center gap-2 rounded-full px-6 text-sm font-medium text-white"
+                className="mt-3.5 inline-flex min-h-8 items-center gap-2 rounded-full px-6 text-sm font-medium text-white"
                 style={{ backgroundColor: TEAL }}
               >
                 <Plus size={18} aria-hidden />
@@ -187,10 +187,9 @@ function CreateEventDialog({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      <label className="relative block">
-        <span className="absolute -top-2 left-3 bg-white px-1 text-xs text-[#49454F]">Title</span>
-        <input value={title} onChange={(e) => setTitle(e.target.value)} className="h-14 w-full rounded border border-[#79747E] px-4 text-base outline-none focus:border-2 focus:border-[#0386FF]" />
-      </label>
+      <ThemedField label="Title">
+        <input placeholder=" " value={title} onChange={(e) => setTitle(e.target.value)} className={`${FIELD} h-12`} />
+      </ThemedField>
       <div className="mt-3 flex items-center">
         <span>Event day</span>
         <span className="flex-1" />

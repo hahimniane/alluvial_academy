@@ -25,7 +25,7 @@ import { AccessPrompt } from "../AccessPrompt";
 import { openFlutterScreen } from "../flutterBridge";
 import { SnackView, useSnack } from "../ui";
 import { useEmbeddedAdmin } from "../useEmbeddedAdmin";
-import { FilledBtn, Modal, OutlinedBtn, Spinner, TextBtn } from "./ui";
+import { FIELD, FilledBtn, Modal, OutlinedBtn, Spinner, TextBtn, ThemedField } from "./ui";
 
 /** Quiz Review (AdminQuizReviewScreen) inside the Flutter dashboard. */
 export function QuizReviewAdmin() {
@@ -136,7 +136,7 @@ function QuizReview() {
               type="button"
               onClick={() => void generateNow()}
               disabled={generating}
-              className="inline-flex items-center gap-2 rounded-full bg-[#6366F1] px-5 py-3.5 text-sm font-medium text-white shadow-sm disabled:bg-[#1D1B20]/10 disabled:text-[#1D1B20]/40 disabled:shadow-none"
+              className="inline-flex items-center gap-2 min-h-8 rounded-full bg-[#6366F1] px-5 py-1.5 text-sm font-medium text-white shadow-sm disabled:bg-[#1D1B20]/10 disabled:text-[#1D1B20]/40 disabled:shadow-none"
             >
               {generating ? <Spinner /> : <Sparkles size={18} aria-hidden />}
               {tr("Generate questions")}
@@ -267,7 +267,7 @@ function QuestionCard({ question, onApprove, onReject }: { question: ReviewQuest
           <X size={18} aria-hidden />
           {tr("Reject")}
         </OutlinedBtn>
-        <button type="button" onClick={onApprove} className="inline-flex min-h-10 items-center gap-2 rounded-full bg-[#10B981] px-6 text-sm font-medium text-white shadow-sm">
+        <button type="button" onClick={onApprove} className="inline-flex min-h-8 items-center gap-2 rounded-full bg-[#10B981] pl-4 pr-6 text-sm font-medium text-white shadow-sm">
           <Check size={18} aria-hidden />
           {tr("Approve")}
         </button>
@@ -299,18 +299,19 @@ function RejectDialog({ onCancel, onConfirm }: { onCancel: () => void; onConfirm
         </>
       }
     >
-      <label className="block">
-        <span className={`text-xs ${showRequired ? "text-[#B3261E]" : "text-[#0386FF]"}`}>{tr("Rejection reason")}</span>
-        <textarea
-          autoFocus
-          rows={3}
-          maxLength={REJECTION_REASON_MAX}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          placeholder={tr("For example: duplicate, inaccurate, or unclear|admin")}
-          className={`mt-1 block max-h-[9.5rem] min-h-[4.5rem] w-full resize-y border-b-2 bg-transparent py-1 text-base outline-none ${showRequired ? "border-[#B3261E]" : "border-[#0386FF]"}`}
-        />
-      </label>
+      <div className="pt-2">
+        <ThemedField label={tr("Rejection reason")} error={showRequired}>
+          <textarea
+            autoFocus
+            rows={3}
+            maxLength={REJECTION_REASON_MAX}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder={tr("For example: duplicate, inaccurate, or unclear|admin")}
+            className={`${FIELD} max-h-[9.5rem] min-h-[4.5rem] resize-y py-3`}
+          />
+        </ThemedField>
+      </div>
       <div className="mt-1 flex justify-between gap-3 text-xs">
         <span className="text-[#B3261E]" role={showRequired ? "alert" : undefined}>
           {showRequired ? tr("Please provide a reason before rejecting.|admin") : ""}
@@ -352,7 +353,7 @@ function ReviewersDialog({
           const checked = selected.includes(t.id);
           return (
             <li key={t.id}>
-              <label className="flex cursor-pointer items-center gap-4 rounded-lg px-2 py-2 hover:bg-black/[0.03]">
+              <label className="flex min-h-12 cursor-pointer items-center gap-4 rounded-lg px-2 py-2 hover:bg-black/[0.03]">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-base text-[#1D1B20]">{t.name}</span>
                   {t.email !== null ? <span className="block truncate text-sm text-[#49454F]">{t.email}</span> : null}
