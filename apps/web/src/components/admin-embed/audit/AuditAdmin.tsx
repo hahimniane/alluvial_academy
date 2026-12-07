@@ -504,7 +504,7 @@ function PeriodDialog({ value, onClose, onApply }: { value: Period; onClose: () 
             <X size={18} />
           </button>
         </div>
-        <div className="flex gap-1.5 overflow-x-auto border-t border-[#E5E5E5] px-3 pt-2">
+        <div className="flex shrink-0 flex-wrap gap-1.5 border-t border-[#E5E5E5] px-3 pt-2">
           {modes.map(([m, label]) => (
             <button
               key={m}

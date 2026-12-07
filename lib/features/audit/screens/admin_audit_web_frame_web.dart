@@ -437,6 +437,10 @@ class _AdminAuditWebFrameState extends State<AdminAuditWebFrame> {
 
   @override
   Widget build(BuildContext context) {
+    // A Flutter dialog or panel drawn over the page must get the clicks, not
+    // the iframe under it.
+    final onTop = ModalRoute.isCurrentOf(context) ?? true;
+    _iframe.style.pointerEvents = onTop ? '' : 'none';
     return HtmlElementView(viewType: _viewType);
   }
 }

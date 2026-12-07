@@ -44,8 +44,8 @@ class log builder.
 | Not moved (TR, teacher screen) | 7 |
 | Total | 161 |
 
-The native IDs are covered by unit tests and the production check but were not
-opened in a browser (see "Not verified").
+The native IDs are covered by unit tests, the production check and a browser
+run on the dev project (see "Browser check on dev").
 
 ## Same, native
 
@@ -99,17 +99,26 @@ the Flutter screen still passes both).
 | LA-136 | Save error reads "Error: message" (Flutter: "Error E: message"). | Raw key text. |
 | F-101 | Extra search fields (phone, student and kiosk codes) are read for the audited teachers by id, instead of from the teacher/admin-who-teaches queries. | Same fields for every listed audit; avoids a classes query per admin. |
 | — | The native panel covers the frame (content area), not the whole Flutter window. | It lives in the embedded page. |
+| — | The period dialog's mode buttons wrap onto two lines; Flutter scrolls them sideways. | All four stay visible in the narrow dialog. |
 
-Kept as Flutter has them (not fixed here): the teacher CSV writes the audit date
-unquoted ("Nov 1, 2026"), so its comma splits that cell, exactly like the
-Flutter file; Flutter-hardcoded English labels (stat cards, table headers,
-status badges, class log) stay English in French.
+Kept as Flutter has them (owner decision, 2026-12-07: leave them for now):
+- the teacher CSV writes the audit date unquoted ("Nov 1, 2026"), so its comma
+  splits that cell, exactly like the Flutter file;
+- labels that show raw key text in Flutter keep their meaning here, and
+  Flutter-hardcoded English labels (stat cards, table headers, status badges,
+  class log) stay English in French;
+- generating for a range only covers the start month (the generator is the
+  Flutter one).
+
+The header "Total payment" uses each audit's stored net (`totalNetPayment`),
+as Flutter does (owner decision, 2026-12-07). The panel's own net can differ
+from it in Flutter too; that is unchanged.
 
 ## Writes, field by field
 
 | Action | Where it runs | Fields |
 |---|---|---|
-| Save notes (LA-136) | Next | `admin_audits/{id}` set-merge `{ceoNotes, ceoBonusMonthlyUsd, ceoPaycutMonthlyUsd, ceoAdjustmentRationale, leaderBasePayUsd}` — same keys and values as `updateCeoWrittenFields` (amounts through the same `parseUsdAmount`). One type difference: the web SDK stores a whole amount (e.g. 1500) as a Firestore integer where Dart stores a double; every reader casts with `as num` / `Number()`. |
+| Save notes (LA-136) | Next | `admin_audits/{id}` set-merge `{ceoNotes, ceoBonusMonthlyUsd, ceoPaycutMonthlyUsd, ceoAdjustmentRationale, leaderBasePayUsd}` — same keys and values as `updateCeoWrittenFields` (amounts through the same `parseUsdAmount`). Checked on dev against the Flutter web screen: same keys, values and Firestore value types (a whole amount is an integer from both; Flutter web numbers are JS numbers too). |
 | Approve / Reopen pay (LA-137, LA-138) | Next | Callable `approveLeaderPay` `{audit_id, approve}`, after the same save, then re-reads the doc. The server locks/clears the pay as before. |
 | Leader evaluation draft (LA-106) | Flutter frame | unchanged (`updateAdminEvalDraft`). |
 | Review, evaluation, disputes, makeups, form acceptance, generation, advances | Flutter frame | unchanged (same Dart calls). |
@@ -124,15 +133,42 @@ audit (25 per month, about 1,800 class rows) and every leader audit (14 per
 month) gave identical figures, texts and CSV files. Status counts and header
 figures match. Scripts live outside the repo.
 
+## Browser check on dev (2026-12-07)
+
+Flutter dev web build (`FIREBASE_ENV=dev`) at `/app/` and the Next dev server
+on one origin, signed in as the dev test admin, switch on (allowlist) for that
+admin. Inside the Flutter dashboard:
+
+| Checked | Result |
+|---|---|
+| Audits opens the embedded page; standalone `/admin/audits/` bounces to `/app/` | yes |
+| List, period change (one month), search, paging (12 audits, "Showing 11–12 of 12") | yes |
+| Generate (teachers): Flutter dialog over the page, 12 teachers selected, generator wrote 2 audits, page reloaded on Flutter's message | yes |
+| Read-only panel; Teaching forms / Evaluation open the full Flutter panel at that tab; closing returns to the native panel | yes |
+| Review Mode (Flutter route) and back | yes |
+| Leader "Open evaluation" opens the Flutter workspace with its four tabs | yes |
+| Teacher CSV export, Excel export dialog (filtered set, "Exporting 1 audit(s)") | both ran; file contents were compared in the production check, the browser pane does not keep downloads |
+| Leader Save → Approve → Reopen on two made-up leader audits, one from Next and one from the Flutter screen (switch off), same inputs | every field identical in value and Firestore type after each step; only `lastUpdated` / `leaderPayApprovedAt` timestamps differ |
+| Switch off | dashboard shows the Flutter screen; an already-open page locks itself |
+
+Two bugs found and fixed in this run:
+- Flutter dialogs and panels drawn over the page did not get clicks (the
+  iframe under them did). The frame now sets `pointer-events: none` on the
+  iframe whenever another route is on top (`ModalRoute.isCurrentOf`).
+- The period dialog's mode buttons collapsed to nothing under the month list.
+
+Seeded and generated documents and the dev switch were removed afterwards;
+dev counts are back to what they were before the run.
+
 ## Not moved
 
 TR-101 to TR-107: index 20 is the teacher's own "My Report"
 (`TeacherAuditDetailScreen`); the admin list never opens it. It stays on
-Flutter.
+Flutter (owner decision, 2026-12-07).
 
 ## Not verified
 
-- Not opened in a browser: dev sign-in needs a custom token, and minting one is
-  not permitted for this account. Typecheck, unit tests and `next build` pass.
-- The `postMessage` bridge has not been exercised end to end.
-- The leader save and the `approveLeaderPay` call were not run against dev.
+- The CEO/Founder review dialog, coach evaluation submit, dispute dialog and
+  audit chat were not exercised in the browser (they are the unchanged Flutter
+  widgets, opened through the same bridge path as the panels above).
+- Leader generation was not run on dev (it would rewrite the dev leader audits).
