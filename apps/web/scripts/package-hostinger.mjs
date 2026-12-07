@@ -62,6 +62,7 @@ for (const embeddedRoute of [
   ["admin", "finance"],
   ["admin", "users"],
   ["admin", "teacher-applicants"],
+  ["admin", "all-submissions"],
   ["teacher", "job-board"],
 ]) {
   await writeFile(

@@ -367,7 +367,7 @@ class _DashboardPageState extends State<DashboardPage> {
         }
         return const TeacherJobBoardScreen();
       case 24:
-        return AdminAllSubmissionsScreen(key: ValueKey(_refreshTrigger));
+        return AdminAllSubmissionsEntry(key: ValueKey(_refreshTrigger));
       case 25:
         return const StudentProgressScreen();
       case 26:

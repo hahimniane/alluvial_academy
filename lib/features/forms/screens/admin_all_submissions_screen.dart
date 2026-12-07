@@ -17,6 +17,8 @@ import '../widgets/form_review_status_badge.dart';
 import '../../audit/screens/admin_audit_screen.dart';
 import 'admin_submissions_review_screen.dart';
 
+export 'admin_all_submissions_entry.dart';
+
 /// Admin screen – Gmail-density redesign.
 class AdminAllSubmissionsScreen extends StatefulWidget {
   /// When non-null, pre-select this teacher in the filter on open.
