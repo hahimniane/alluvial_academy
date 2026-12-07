@@ -191,4 +191,12 @@ void main() {
           isNull);
     });
   });
+
+  test('the audit screen has its own switch and stays on Flutter off the web',
+      () async {
+    expect(AdminWebCutover.audit, 'admin_audit_web_cutover');
+    AdminWebCutover.reset();
+    expect(await AdminWebCutover.shouldUseWebPage(AdminWebCutover.audit, 'a1'),
+        isFalse);
+  });
 }

@@ -6,7 +6,7 @@ import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/material.dart';
 
-import '../../audit/screens/admin_audit_screen.dart';
+import '../../audit/screens/admin_audit_entry.dart';
 
 /// Embeds the Next.js All Submissions page (`/admin/all-submissions/?embed=1`)
 /// inside the Flutter web app's content area, so admins keep their own Flutter
@@ -78,7 +78,8 @@ class _AdminAllSubmissionsWebFrameState
         final month = data['yearMonth']?.toString();
         Navigator.of(context).push(
           MaterialPageRoute(
-            builder: (_) => AdminAuditScreen(
+            builder: (_) => AdminAuditEntry(
+              pushed: true,
               initialTeacherId: teacherId,
               initialYearMonth: (month == null || month.isEmpty) ? null : month,
             ),

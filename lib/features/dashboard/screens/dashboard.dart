@@ -39,7 +39,7 @@ import '../../enrollment_management/screens/admin_student_applicants_web_frame.d
 import '../../enrollment_management/screens/enrollment_management_screen.dart';
 import '../../teacher_applications/screens/admin_teacher_applicants_entry.dart';
 import '../../settings/screens/admin_settings_screen.dart';
-import '../../audit/screens/admin_audit_screen.dart';
+import '../../audit/screens/admin_audit_entry.dart';
 import '../../audit/screens/decision_history_screen.dart';
 import '../../no_show/screens/no_show_alerts_screen.dart';
 import '../../audit/screens/teacher_audit_screen.dart';
@@ -382,7 +382,9 @@ class _DashboardPageState extends State<DashboardPage> {
           },
         );
       case 19:
-        return const AdminAuditScreen();
+        // Web admins named by settings/admin_audit_web_cutover get the Next.js
+        // page in this content area; everyone else keeps Flutter.
+        return const AdminAuditEntry();
       case 20:
         return const TeacherAuditDetailScreen();
       case 21:

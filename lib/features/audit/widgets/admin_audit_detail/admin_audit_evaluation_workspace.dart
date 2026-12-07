@@ -18,8 +18,11 @@ import 'admin_audit_tasks_eval_tab.dart';
 /// Admin audit detail body: metrics sidebar + tabbed evaluation workspace.
 class AdminAuditEvaluationWorkspace extends StatefulWidget {
   final AdminAudit audit;
-  final Widget breakdownTab;
-  final Widget ceoNotesTab;
+
+  /// Form breakdown and CEO notes / pay tabs. The Next.js audit page shows
+  /// those itself and opens this workspace without them (null).
+  final Widget? breakdownTab;
+  final Widget? ceoNotesTab;
 
   /// Called after evaluation draft (scores + section comments) is written to Firestore (debounced).
   final void Function(Map<String, int> scores, Map<String, String> sectionComments)?
@@ -28,8 +31,8 @@ class AdminAuditEvaluationWorkspace extends StatefulWidget {
   const AdminAuditEvaluationWorkspace({
     super.key,
     required this.audit,
-    required this.breakdownTab,
-    required this.ceoNotesTab,
+    this.breakdownTab,
+    this.ceoNotesTab,
     this.onAdminEvalDraftPersisted,
   });
 
@@ -51,7 +54,12 @@ class _AdminAuditEvaluationWorkspaceState extends State<AdminAuditEvaluationWork
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 6, vsync: this);
+    _tabController = TabController(
+      length: 4 +
+          (widget.breakdownTab != null ? 1 : 0) +
+          (widget.ceoNotesTab != null ? 1 : 0),
+      vsync: this,
+    );
     _initScores();
   }
 
@@ -228,8 +236,10 @@ class _AdminAuditEvaluationWorkspaceState extends State<AdminAuditEvaluationWork
                     Tab(text: l10n.adminAuditTabTasksEval),
                     Tab(text: l10n.adminAuditTabContextForms),
                     Tab(text: l10n.adminAuditTabEvalSummary),
-                    Tab(text: l10n.adminAuditFormBreakdown),
-                    Tab(text: l10n.adminAuditCeoNotes),
+                    if (widget.breakdownTab != null)
+                      Tab(text: l10n.adminAuditFormBreakdown),
+                    if (widget.ceoNotesTab != null)
+                      Tab(text: l10n.adminAuditCeoNotes),
                   ],
                 ),
               ),
@@ -308,8 +318,8 @@ class _AdminAuditEvaluationWorkspaceState extends State<AdminAuditEvaluationWork
                       audit: widget.audit,
                       scores: Map<String, int?>.from(_scores),
                     ),
-                    widget.breakdownTab,
-                    widget.ceoNotesTab,
+                    if (widget.breakdownTab != null) widget.breakdownTab!,
+                    if (widget.ceoNotesTab != null) widget.ceoNotesTab!,
                   ],
                 ),
               ),

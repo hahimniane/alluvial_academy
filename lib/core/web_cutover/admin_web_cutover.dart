@@ -56,6 +56,8 @@ class AdminWebCutover {
 
   /// Surah Podcasts (dashboard case 27; teachers and students reach it too).
   static const String surahPodcasts = 'admin_surah_podcasts_web_cutover';
+  /// Audits: teacher and leader audits (dashboard case 19).
+  static const String audit = 'admin_audit_web_cutover';
 
   /// Chat (dashboard case 5).
   static const String chat = 'admin_chat_web_cutover';

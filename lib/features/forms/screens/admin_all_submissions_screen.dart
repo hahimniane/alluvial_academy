@@ -14,7 +14,7 @@ import '../utils/form_submission_view_mode.dart';
 import '../utils/form_review_status.dart';
 import '../widgets/form_details_modal.dart';
 import '../widgets/form_review_status_badge.dart';
-import '../../audit/screens/admin_audit_screen.dart';
+import '../../audit/screens/admin_audit_entry.dart';
 import 'admin_submissions_review_screen.dart';
 
 export 'admin_all_submissions_entry.dart';
@@ -1586,7 +1586,8 @@ class _AdminAllSubmissionsScreenState extends State<AdminAllSubmissionsScreen> {
                   onTap: () {
                     Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => AdminAuditScreen(
+                        builder: (_) => AdminAuditEntry(
+              pushed: true,
                           initialTeacherId: _selectedTeacherIds.first,
                           initialYearMonth: _selectedYearMonth,
                         ),
