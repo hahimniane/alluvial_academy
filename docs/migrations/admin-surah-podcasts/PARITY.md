@@ -29,7 +29,7 @@ Result key: **pass** = seen working in the Next page and matching the Flutter so
 | P-21 | not tested | Needs two players at once; see D-6. |
 | P-22 | pass |  |
 | P-23 | pass | Text and Cancel seen. |
-| P-24 | pass | Item deleted, "Deleted successfully", surah stayed open. Stored file stays behind in both apps (storage rule denies delete; error ignored). |
+| P-24 | pass | Item deleted, "Deleted successfully", surah stayed open. Both apps now delete the documents first, then the stored file; `storage.rules` lets admins (the Firestore `isAdmin()` check) delete under `surah_podcasts/` (checked in the Storage + Firestore emulators). |
 | P-25 | pass | See D-4. |
 | P-26 | unit |  |
 | P-27 | pass | Pre-selected from detail, empty from the library button. Default title: unit. |
@@ -89,7 +89,7 @@ Result key: **pass** = seen working in the Next page and matching the Flutter so
 | Existing row for (podcastId, teacherId, active) | update `studentIds`, `classId: null`, `active: true`, `assignedAt` |
 | New row | `podcastId`, `surahNumber`, `surahNameEn`, `podcastTitle`, `teacherId`, `teacherName` (first+last, else "Teacher"), `studentIds`, `classId: null`, `active: true`, `assignedAt` |
 
-Delete (seen on dev): read item → stop if missing → delete stored file, ignore errors → one batch deleting every assignment with that `podcastId` plus the item.
+Delete: read item → stop if missing → one batch deleting every assignment with that `podcastId` plus the item → delete the stored file, ignore errors (unit: `deletePodcastInOrder`).
 
 ## Production check (read-only, 2026-12-07)
 

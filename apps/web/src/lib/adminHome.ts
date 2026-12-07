@@ -11,6 +11,7 @@
  * - lib/features/dashboard/services/leader_attendance_service.dart
  * - lib/core/models/announcement.dart (announcementDraftProblem)
  */
+import type { ShiftCategory } from "./shifts.ts";
 import { ANNOUNCEMENT_BODY_MAX, ANNOUNCEMENT_ROLES, ANNOUNCEMENT_TITLE_MAX, isActiveAnnouncement, type Announcement, type AnnouncementRole } from "./announcements.ts";
 
 type Data = Record<string, unknown>;
@@ -289,6 +290,25 @@ export type LeaderSummary = {
 /** The calendar month around `now`, local time: [start, end). */
 export function leaderMonthRange(now: Date): { start: Date; end: Date } {
   return { start: new Date(now.getFullYear(), now.getMonth(), 1), end: new Date(now.getFullYear(), now.getMonth() + 1, 1) };
+}
+
+/**
+ * The `shift_category` values of leader duties: every ShiftCategory except
+ * teaching (lib/features/shift_management/enums/shift_enums.dart). The month
+ * read asks Firestore for these only (`shift_category in [...]`) instead of
+ * every class of the month; `leaderShiftFromDoc` still applies the full rule.
+ * Indexes: teaching_shifts and teaching_shifts_archive on
+ * (shift_category, shift_start).
+ */
+export const LEADER_SHIFT_CATEGORIES = ["leadership", "meeting", "training"] as const satisfies readonly Exclude<ShiftCategory, "teaching">[];
+
+/**
+ * Whether a class document passes the month read's `shift_category in
+ * LEADER_SHIFT_CATEGORIES` filter (Firestore `in` is exact equality on the
+ * stored value; a missing field never matches).
+ */
+export function matchesLeaderCategoryFilter(data: Data): boolean {
+  return typeof data.shift_category === "string" && (LEADER_SHIFT_CATEGORIES as readonly string[]).includes(data.shift_category);
 }
 
 /**

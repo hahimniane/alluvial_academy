@@ -306,6 +306,41 @@ export function deleteTypeLabel(i: Pick<PodcastItem, "mediaType">) {
   return "audio";
 }
 
+const PODCAST_FOLDER = "surah_podcasts/";
+
+/**
+ * `podcastStoragePathToDelete`: the Storage object a podcast document owns,
+ * or null when it has none (text items) or names something outside the
+ * podcast folder (storage.rules only lets admins delete directly under
+ * `surah_podcasts/`).
+ */
+export function podcastStoragePathToDelete(data: Data | undefined): string | null {
+  const path = typeof data?.storagePath === "string" ? data.storagePath.trim() : "";
+  if (!path.startsWith(PODCAST_FOLDER)) return null;
+  const name = path.slice(PODCAST_FOLDER.length);
+  return name && !name.includes("/") ? path : null;
+}
+
+/**
+ * `deletePodcast` order: the item and its assignments first (if that fails,
+ * nothing is lost and the error reaches the page), then the stored file, best
+ * effort — a file already gone or a refused delete never blocks the item.
+ */
+export async function deletePodcastInOrder(p: {
+  storagePath: string | null;
+  deleteDocs: () => Promise<void>;
+  deleteFile: (path: string) => Promise<void>;
+}): Promise<{ fileDeleted: boolean }> {
+  await p.deleteDocs();
+  if (!p.storagePath) return { fileDeleted: false };
+  try {
+    await p.deleteFile(p.storagePath);
+    return { fileDeleted: true };
+  } catch {
+    return { fileDeleted: false };
+  }
+}
+
 /** The detail header: "2. Al-Baqarah" over "البقرة · 286 Ayahs". */
 export const detailTitle = (s: SurahInfo) => `${s.number}. ${s.nameEn}`;
 export const detailSubtitle = (s: SurahInfo) => `${s.nameAr} · ${s.ayahCount} Ayahs`;

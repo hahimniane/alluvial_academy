@@ -31,7 +31,7 @@ Out of scope: the teacher view (Library / Shared tabs) and the student / parent 
 | P-21 | Starting one player pauses the others. |
 | P-22 | ⋯ menu: "Share with Students", "Delete" (red). |
 | P-23 | Delete dialog: "Delete {audio/video/PDF/text}", `Are you sure you want to delete "{title}"?`, Cancel / Delete (red). |
-| P-24 | Delete: reads the item; if gone, nothing; deletes the stored file (errors ignored), then all `podcast_assignments` with that `podcastId` and the item in one batch. Snackbar "Deleted successfully" (dark) or "Failed to delete" (red); the page reloads and the surah stays open. |
+| P-24 | Delete: reads the item; if gone, nothing; deletes all `podcast_assignments` with that `podcastId` and the item in one batch, then the stored file (only directly under `surah_podcasts/`; a missing file or refused delete is ignored). Snackbar "Deleted successfully" (dark) or "Failed to delete" (red); the page reloads and the surah stays open. |
 | P-25 | Add dialog header "Add Surah Content" / "Audio, video, PDF, or text content", close X (disabled while saving). |
 | P-26 | Media tabs Audio / Video / PDF / Text; switching clears the picked file, error and duration. |
 | P-27 | "Select Surah" dropdown of all 114 ("1. Al-Fatiha (الفاتحة)"); choosing one fills the title "Introduction to Surah {name}" only when the title is empty; opening from a surah pre-selects it and pre-fills the title. |

@@ -95,11 +95,44 @@ service firebase.storage {
                      request.resource.size < 5 * 1024 * 1024;
     }
     
+    // Surah Podcasts: the same admin check as the surah_podcasts documents in
+    // firestore.rules (`isAdmin()`): an admin role or flag on the person's
+    // user document, or an admin token claim. Reads the user document through
+    // Firestore (cross-service rules).
+    function isSurahPodcastAdmin() {
+      return request.auth != null && (
+        isSurahPodcastAdminRole(request.auth.token.get('role', '')) ||
+        request.auth.token.get('isAdmin', false) == true ||
+        request.auth.token.get('is_admin', false) == true ||
+        isSurahPodcastAdminRecord(firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data)
+      );
+    }
+
+    function isSurahPodcastAdminRole(value) {
+      return value is string && (value.lower() == 'admin' || value.lower() == 'super_admin');
+    }
+
+    // firestore.rules isAdminRole(), field for field.
+    function isSurahPodcastAdminRecord(data) {
+      return data != null && (
+        isSurahPodcastAdminRole(data.get('role', '')) ||
+        isSurahPodcastAdminRole(data.get('user_type', '')) ||
+        isSurahPodcastAdminRole(data.get('userType', '')) ||
+        data.get('is_admin', false) == true ||
+        data.get('isAdmin', false) == true ||
+        data.get('is_admin_teacher', false) == true ||
+        data.get('is_super_admin', false) == true ||
+        data.get('isSuperAdmin', false) == true
+      );
+    }
+
     // Allow authenticated users to upload and read surah podcasts (audio + video)
     match /surah_podcasts/{fileName} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null &&
+      allow create, update: if request.auth != null &&
                      request.resource.size < 500 * 1024 * 1024; // Max 500MB for video
+      // Deleting a podcast item removes its file; admins only.
+      allow delete: if isSurahPodcastAdmin();
     }
 
     // Allow authenticated users to upload savings-circle receipts

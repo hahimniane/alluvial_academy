@@ -29,10 +29,12 @@ import {
   assignedStudentIds,
   assignmentCreateFields,
   assignmentUpdateFields,
+  deletePodcastInOrder,
   extensionOf,
   fileDocFields,
   mimeTypeForExtension,
   parsePodcast,
+  podcastStoragePathToDelete,
   sharerName,
   sortBySurah,
   storagePathFor,
@@ -140,26 +142,25 @@ export async function saveTextContent(p: { surah: SurahInfo; language: string; t
 }
 
 /**
- * `deletePodcast`: nothing if the document is gone; the stored file (errors
- * ignored), then every assignment of the item and the item in one batch.
+ * `deletePodcast`: nothing if the document is gone; every assignment of the
+ * item and the item in one batch, then the stored file (a missing file or a
+ * refused delete is ignored).
  */
 export async function deletePodcast(podcastId: string): Promise<void> {
   const ref = doc(db, PODCASTS, podcastId);
   const snap = await getDoc(ref);
   if (!snap.exists()) return;
-  const storagePath = String(snap.data()?.storagePath ?? "");
-  if (storagePath) {
-    try {
-      await deleteObject(storageRef(storage, storagePath));
-    } catch {
-      // Flutter logs and carries on.
-    }
-  }
-  const assignments = await getDocs(query(collection(db, ASSIGNMENTS), where("podcastId", "==", podcastId)));
-  const batch = writeBatch(db);
-  for (const a of assignments.docs) batch.delete(a.ref);
-  batch.delete(ref);
-  await batch.commit();
+  await deletePodcastInOrder({
+    storagePath: podcastStoragePathToDelete(snap.data()),
+    deleteDocs: async () => {
+      const assignments = await getDocs(query(collection(db, ASSIGNMENTS), where("podcastId", "==", podcastId)));
+      const batch = writeBatch(db);
+      for (const a of assignments.docs) batch.delete(a.ref);
+      batch.delete(ref);
+      await batch.commit();
+    },
+    deleteFile: (path) => deleteObject(storageRef(storage, path)),
+  });
 }
 
 /** `getStudentsForTeacher(uid)` + `getAssignedStudentIds(podcastId, uid)`, as the share dialog loads them. */

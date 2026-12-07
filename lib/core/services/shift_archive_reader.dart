@@ -18,11 +18,15 @@ class ShiftArchiveReader {
   static const String liveCollection = 'teaching_shifts';
   static const String archiveCollection = 'teaching_shifts_archive';
 
+  /// [shiftCategories] keeps only classes whose `shift_category` is one of
+  /// them (Firestore `whereIn`, at most 30 values; needs a
+  /// (shift_category, shift_start) index on both collections).
   static Future<List<QueryDocumentSnapshot<Map<String, dynamic>>>> inRange({
     required Timestamp start,
     required Timestamp end,
     bool endInclusive = true,
     String? teacherId,
+    List<String>? shiftCategories,
     GetOptions options = const GetOptions(),
     FirebaseFirestore? firestore,
   }) async {
@@ -30,6 +34,9 @@ class ShiftArchiveReader {
     Query<Map<String, dynamic>> build(String collection) {
       Query<Map<String, dynamic>> q = db.collection(collection);
       if (teacherId != null) q = q.where('teacher_id', isEqualTo: teacherId);
+      if (shiftCategories != null) {
+        q = q.where('shift_category', whereIn: shiftCategories);
+      }
       q = q.where('shift_start', isGreaterThanOrEqualTo: start);
       return endInclusive
           ? q.where('shift_start', isLessThanOrEqualTo: end)
