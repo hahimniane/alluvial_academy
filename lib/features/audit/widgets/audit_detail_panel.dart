@@ -27,13 +27,66 @@ class AuditDetailFullPanel extends StatefulWidget {
   final Future<TeacherAuditFull?> Function(TeacherAuditFull audit,
       {required bool readOnly})? onTeacherDisputePressed;
 
+  /// Tab shown first: 0 class log, 1 teaching forms, 2 assignments,
+  /// 3 evaluation.
+  final int initialTab;
+
   const AuditDetailFullPanel({
     super.key,
     required this.audit,
     this.enableEditing = false,
     this.onAuditChanged,
     this.onTeacherDisputePressed,
+    this.initialTab = 0,
   });
+
+  /// Opens the teacher's Admin Support thread for [audit] with a drafted
+  /// message (the panel's chat icon).
+  static Future<void> openDiscussionChat(
+      BuildContext context, TeacherAuditFull audit) async {
+    final l10n = AppLocalizations.of(context)!;
+    final chatId =
+        await TeacherAuditService.ensureAuditDiscussionChatId(audit.id);
+    if (!context.mounted) return;
+    if (chatId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.errorE)),
+      );
+      return;
+    }
+    final u = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(audit.oderId)
+        .get();
+    final d = u.data() ?? {};
+    final nameFromDoc =
+        '${d['first_name'] ?? ''} ${d['last_name'] ?? ''}'.trim();
+    // Staff open the support thread by its doc id (see ChatScreen).
+    final chatUser = ChatUser(
+      id: chatId,
+      name: audit.teacherName.isNotEmpty
+          ? audit.teacherName
+          : (nameFromDoc.isNotEmpty ? nameFromDoc : audit.oderId),
+      email: audit.teacherEmail.isNotEmpty
+          ? audit.teacherEmail
+          : (d['email'] ?? d['e-mail'] ?? '').toString(),
+    );
+    if (!context.mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ChatScreen(
+          chatUser: chatUser,
+          initialMessage: AuditMessageComposer.compose(
+            audit: audit,
+            l10n: AppLocalizations.of(context)!,
+            channel: AuditMessageChannel.chatDraft,
+          ),
+          isAdminSupportChat: true,
+          forceAllowMessaging: true,
+        ),
+      ),
+    );
+  }
 
   static String disputeFieldDisplayLabel(
       AppLocalizations l10n, String fieldId) {
@@ -111,19 +164,12 @@ class _AuditDetailFullPanelState extends State<AuditDetailFullPanel>
     _tab.animateTo(1);
   }
 
-  String _buildAuditDiscussionDraft(TeacherAuditFull audit) {
-    return AuditMessageComposer.compose(
-      audit: audit,
-      l10n: AppLocalizations.of(context)!,
-      channel: AuditMessageChannel.chatDraft,
-    );
-  }
-
   @override
   void initState() {
     super.initState();
     _currentAudit = widget.audit;
-    _tab = TabController(length: 4, vsync: this);
+    _tab = TabController(
+        length: 4, vsync: this, initialIndex: widget.initialTab.clamp(0, 3));
     WidgetsBinding.instance
         .addPostFrameCallback((_) => _maybeAutoOpenTeachingFormsTab());
   }
@@ -292,47 +338,8 @@ class _AuditDetailFullPanelState extends State<AuditDetailFullPanel>
               const SizedBox(width: 4),
               _AuditDiscussionChatIcon(
                 audit: audit,
-                onOpenChat: () async {
-                  final l10n = AppLocalizations.of(context)!;
-                  final chatId =
-                      await TeacherAuditService.ensureAuditDiscussionChatId(
-                          audit.id);
-                  if (!context.mounted) return;
-                  if (chatId == null) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(l10n.errorE)),
-                    );
-                    return;
-                  }
-                  final u = await FirebaseFirestore.instance
-                      .collection('users')
-                      .doc(audit.oderId)
-                      .get();
-                  final d = u.data() ?? {};
-                  final nameFromDoc =
-                      '${d['first_name'] ?? ''} ${d['last_name'] ?? ''}'.trim();
-                  // Staff open the support thread by its doc id (see ChatScreen).
-                  final chatUser = ChatUser(
-                    id: chatId,
-                    name: audit.teacherName.isNotEmpty
-                        ? audit.teacherName
-                        : (nameFromDoc.isNotEmpty ? nameFromDoc : audit.oderId),
-                    email: audit.teacherEmail.isNotEmpty
-                        ? audit.teacherEmail
-                        : (d['email'] ?? d['e-mail'] ?? '').toString(),
-                  );
-                  if (!context.mounted) return;
-                  await Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => ChatScreen(
-                        chatUser: chatUser,
-                        initialMessage: _buildAuditDiscussionDraft(audit),
-                        isAdminSupportChat: true,
-                        forceAllowMessaging: true,
-                      ),
-                    ),
-                  );
-                },
+                onOpenChat: () =>
+                    AuditDetailFullPanel.openDiscussionChat(context, audit),
               ),
               const SizedBox(width: 4),
               IconButton(

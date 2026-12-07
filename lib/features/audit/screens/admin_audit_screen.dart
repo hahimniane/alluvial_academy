@@ -801,464 +801,21 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
     );
   }
 
-  /// Show dialog to generate audits for selected teachers
-  Future<void> _showGenerateAuditDialog() async {
-    // Show smooth loading indicator while fetching teachers
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      barrierColor: Colors.black.withOpacity(0.3),
-      builder: (context) => Center(
-        child: Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const CircularProgressIndicator(),
-              const SizedBox(height: 16),
-              Text(
-                AppLocalizations.of(context)!.loadingTeachers,
-                style: GoogleFonts.inter(
-                  fontSize: 14,
-                  color: Colors.grey.shade700,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    List<Map<String, dynamic>> teachers = [];
-    try {
-      // Use optimized parallel teacher loading
-      teachers = await OptimizedTeacherLoader.loadTeachers();
-
-      if (teachers.isEmpty) {
-        Navigator.pop(context); // Close loading
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                AppLocalizations.of(context)!.noTeachersFoundMakeSureTeachers),
-            backgroundColor: Colors.orange,
-          ),
-        );
-        return;
-      }
-    } catch (e) {
-      Navigator.pop(context); // Close loading
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content:
-                Text(AppLocalizations.of(context)!.errorFetchingTeachersE)),
-      );
-      return;
-    }
-
-    if (!mounted) return;
-    Navigator.pop(context); // Close loading
-
-    // Check which teachers already have audits
-    final existingAuditIds = _audits.map((a) => a.oderId).toSet();
-    final Set<String> selectedTeachers = {};
-
-    // Small delay for smooth transition
-    await Future.delayed(const Duration(milliseconds: 150));
-
-    if (!mounted) return;
-
-    String generateDialogSearchQuery = '';
-
-    await showDialog(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          final filteredTeachers = generateDialogSearchQuery.isEmpty
-              ? teachers
-              : teachers
-                  .where((teacher) => AppSearch.matchesMap(
-                        query: generateDialogSearchQuery,
-                        data: teacher,
-                      ))
-                  .toList();
-          return AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            child: AlertDialog(
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(24)),
-              title: Row(
-                children: [
-                  const Icon(Icons.calculate, color: Color(0xff0386FF)),
-                  const SizedBox(width: 12),
-                  Text(
-                    AppLocalizations.of(context)!.generateAudits,
-                    style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-                  ),
-                ],
-              ),
-              content: SizedBox(
-                width: 500,
-                height: 400,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.blue.shade50,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.info_outline, color: Colors.blue.shade700),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              AppLocalizations.of(context)!
-                                  .selectTeachersToGenerateRegenerateAudit,
-                              style: GoogleFonts.inter(fontSize: 13),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      onChanged: (value) => setDialogState(
-                          () => generateDialogSearchQuery = value),
-                      decoration: InputDecoration(
-                        hintText: AppLocalizations.of(context)!.searchTeacher,
-                        prefixIcon: const Icon(Icons.search, size: 20),
-                        isDense: true,
-                        border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 10),
-                      ),
-                      style: GoogleFonts.inter(fontSize: 14),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        TextButton(
-                          onPressed: () {
-                            // Select all visible (filtered) teachers
-                            final ids = filteredTeachers
-                                .map((t) => t['id'] as String)
-                                .toList();
-                            setDialogState(() {
-                              selectedTeachers.addAll(ids);
-                            });
-                          },
-                          child: Text(AppLocalizations.of(context)!.selectAll),
-                        ),
-                        TextButton(
-                          onPressed: () {
-                            // Select only visible teachers without audits
-                            final newTeachers = filteredTeachers
-                                .where(
-                                    (t) => !existingAuditIds.contains(t['id']))
-                                .map((t) => t['id'] as String)
-                                .toList();
-                            setDialogState(() {
-                              selectedTeachers.addAll(newTeachers);
-                            });
-                          },
-                          child:
-                              Text(AppLocalizations.of(context)!.selectNewOnly),
-                        ),
-                        TextButton(
-                          onPressed: () {
-                            setDialogState(() => selectedTeachers.clear());
-                          },
-                          child:
-                              Text(AppLocalizations.of(context)!.commonClear),
-                        ),
-                      ],
-                    ),
-                    const Divider(),
-                    Expanded(
-                      child: filteredTeachers.isEmpty
-                          ? Center(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(Icons.person_search,
-                                      size: 48, color: Colors.grey.shade400),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    generateDialogSearchQuery.isEmpty
-                                        ? AppLocalizations.of(context)!
-                                            .noTeachersFound
-                                        : AppLocalizations.of(context)!
-                                            .noTeachersFoundMakeSureTeachers,
-                                    style: GoogleFonts.inter(
-                                      fontSize: 14,
-                                      color: Colors.grey.shade600,
-                                    ),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ],
-                              ),
-                            )
-                          : ListView.builder(
-                              itemCount: filteredTeachers.length,
-                              itemBuilder: (context, index) {
-                                final teacher = filteredTeachers[index];
-                                final teacherId = teacher['id'] as String;
-                                final hasAudit =
-                                    existingAuditIds.contains(teacherId);
-                                final isSelected =
-                                    selectedTeachers.contains(teacherId);
-
-                                return CheckboxListTile(
-                                  value: isSelected,
-                                  onChanged: (value) {
-                                    setDialogState(() {
-                                      if (value == true) {
-                                        selectedTeachers.add(teacherId);
-                                      } else {
-                                        selectedTeachers.remove(teacherId);
-                                      }
-                                    });
-                                  },
-                                  title: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          teacher['name'] as String,
-                                          style: GoogleFonts.inter(
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                      ),
-                                      if (hasAudit)
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: Colors.blue.shade50,
-                                            borderRadius:
-                                                BorderRadius.circular(4),
-                                            border: Border.all(
-                                                color: Colors.blue.shade200),
-                                          ),
-                                          child: Text(
-                                            AppLocalizations.of(context)!
-                                                .hasAudit,
-                                            style: GoogleFonts.inter(
-                                              fontSize: 10,
-                                              color: Colors.blue.shade800,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                  subtitle: Text(
-                                    teacher['email'] as String,
-                                    style: GoogleFonts.inter(fontSize: 12),
-                                  ),
-                                );
-                              },
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(AppLocalizations.of(context)!.commonCancel),
-                ),
-                ElevatedButton.icon(
-                  onPressed: selectedTeachers.isEmpty
-                      ? null
-                      : () {
-                          Navigator.pop(context);
-                          _generateAuditsForTeachers(
-                            selectedTeachers.toList(),
-                            teachers,
-                          );
-                        },
-                  icon: const Icon(Icons.calculate),
-                  label: Text('Generate (${selectedTeachers.length})'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xff0386FF),
-                    foregroundColor: Colors.white,
-                  ),
-                ),
-              ],
-            ),
-          );
+  /// Teacher audit generation (Generate Audits). The flow lives in
+  /// [AdminAuditGenerateFlow] so the Next.js audit page's Flutter frame can
+  /// run the very same dialogs and generator.
+  AdminAuditGenerateFlow get _generateFlow => AdminAuditGenerateFlow(
+        context: context,
+        yearMonth: _selectedYearMonth,
+        audits: () => _audits,
+        onGeneratingChanged: (v) {
+          if (mounted) setState(() => _isGenerating = v);
         },
-      ),
-    );
-  }
-
-  /// Generate audits for selected teachers efficiently
-  Future<void> _generateAuditsForTeachers(
-    List<String> teacherIds,
-    List<Map<String, dynamic>> allTeachers,
-  ) async {
-    // Track dialog for proper closing
-    BuildContext? dialogContext;
-
-    // Progress tracking
-    final progressController =
-        StreamController<_AuditProgressState>.broadcast();
-    final startTime = DateTime.now();
-
-    // Fun messages to keep user entertained
-    final funMessages = [
-      '🔍 Analyzing teaching hours...',
-      '📊 Crunching the numbers...',
-      '📝 Checking form submissions...',
-      '⏰ Calculating punctuality scores...',
-      '🎯 Computing performance metrics...',
-      '💰 Processing payment data...',
-      '📈 Building performance reports...',
-      '✨ Almost there, hang tight!',
-      '🚀 Turbo-charging calculations...',
-      '🧮 Running final computations...',
-    ];
-
-    // Show enhanced progress dialog
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      barrierColor: Colors.black.withOpacity(0.5),
-      builder: (ctx) {
-        dialogContext = ctx;
-        return _EnhancedProgressDialog(
-          progressStream: progressController.stream,
-          totalTeachers: teacherIds.length,
-          funMessages: funMessages,
-          startTime: startTime,
-        );
-      },
-    );
-
-    setState(() => _isGenerating = true);
-
-    // Use the optimized batch processing with detailed progress
-    final results = await OptimizedAuditGenerator.generateAuditsBatch(
-      teacherIds: teacherIds,
-      yearMonth: _selectedYearMonth,
-      onProgress: (completed, total) {
-        if (!progressController.isClosed) {
-          // Get current teacher name if available
-          String currentTeacher = '';
-          if (completed < allTeachers.length) {
-            currentTeacher = allTeachers[completed]['name'] ??
-                allTeachers[completed]['fullName'] ??
-                '';
-          }
-          progressController.add(_AuditProgressState(
-            progress: completed / total,
-            completed: completed,
-            total: total,
-            currentTeacher: currentTeacher,
-            elapsedSeconds: DateTime.now().difference(startTime).inSeconds,
-          ));
-        }
-      },
-    );
-
-    // Brief delay to show 100% completion
-    if (!progressController.isClosed) {
-      progressController.add(_AuditProgressState(
-        progress: 1.0,
-        completed: teacherIds.length,
-        total: teacherIds.length,
-        currentTeacher: 'Complete!',
-        elapsedSeconds: DateTime.now().difference(startTime).inSeconds,
-        isComplete: true,
-      ));
-      await Future.delayed(const Duration(milliseconds: 500));
-    }
-
-    // Close the dialog safely
-    await progressController.close();
-
-    // Pop dialog using its own context
-    if (dialogContext != null && Navigator.of(dialogContext!).canPop()) {
-      Navigator.of(dialogContext!).pop();
-    }
-
-    if (!mounted) {
-      setState(() => _isGenerating = false);
-      return;
-    }
-
-    // Get detailed error messages FIRST (before clearing)
-    final errorDetails = TeacherAuditService.getLastAuditGenerationErrors();
-
-    // Calculate counts correctly:
-    // - successCount: teachers with successful audits (results[id] == true)
-    // - actualErrorCount: ONLY actual errors (from errorDetails map), NOT skipped teachers
-    // - skippedCount: teachers with false result but NOT in errorDetails (no data available)
-    final successCount = results.values.where((v) => v).length;
-    final actualErrorCount =
-        errorDetails.length; // Only real errors, not skipped
-
-    // Count skipped: teachers with false result but not in errorDetails
-    final skippedTeachers = results.entries
-        .where((e) => !e.value && !errorDetails.containsKey(e.key))
-        .length;
-
-    setState(() => _isGenerating = false);
-    await _loadAudits();
-
-    // Build informative message - only show errors if there are actual errors
-    String message = 'Generated $successCount audit(s)';
-    if (skippedTeachers > 0) {
-      message += '. $skippedTeachers teacher(s) with no data';
-    }
-    if (actualErrorCount > 0) {
-      message += '. $actualErrorCount error(s)';
-    }
-
-    final totalTime = DateTime.now().difference(startTime).inSeconds;
-    message += ' in ${totalTime}s';
-
-    // Show detailed error dialog if there are ACTUAL errors (not skipped)
-    if (actualErrorCount > 0 && errorDetails.isNotEmpty && mounted) {
-      TeacherAuditService.clearLastAuditGenerationErrors();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _showErrorDetailsDialog(errorDetails, successCount, skippedTeachers);
-        }
-      });
-    } else if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              Icon(
-                successCount > 0 ? Icons.check_circle : Icons.info,
-                color: Colors.white,
-                size: 20,
-              ),
-              const SizedBox(width: 12),
-              Expanded(child: Text(message)),
-            ],
-          ),
-          backgroundColor: actualErrorCount > 0
-              ? Colors.orange
-              : (skippedTeachers > 0 ? Colors.blue : Colors.green),
-          duration: const Duration(seconds: 4),
-          behavior: SnackBarBehavior.floating,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        ),
+        reload: () => _loadAudits(),
       );
-    }
-  }
+
+  Future<void> _showGenerateAuditDialog() =>
+      _generateFlow.showGenerateAuditDialog();
 
   @override
   Widget build(BuildContext context) {
@@ -4664,6 +4221,31 @@ class _AdminAuditDetailPanelState extends State<_AdminAuditDetailPanel> {
     _showReviewDialog(audit);
   }
 
+  /// CEO/Founder review dialog. The dialog lives in [AdminAuditReviewFlow]
+  /// so the Next.js audit page's Flutter frame can open the very same one.
+  void _showReviewDialog(TeacherAuditFull audit) {
+    AdminAuditReviewFlow(context: context, reload: () => _loadAudits())
+        .showReviewDialog(audit);
+  }
+
+}
+
+/// The CEO/Founder review dialog (Review button on a submitted audit). Used by
+/// [AdminAuditScreen] and by the Flutter frame around the Next.js audit page,
+/// so both submit reviews the same way.
+class AdminAuditReviewFlow {
+  AdminAuditReviewFlow({required this.context, required this.reload});
+
+  final BuildContext context;
+
+  /// Reloads the audit list after a review was submitted.
+  final Future<void> Function() reload;
+
+  bool get mounted => context.mounted;
+  Future<void> _loadAudits() => reload();
+
+  void showReviewDialog(TeacherAuditFull audit) => _showReviewDialog(audit);
+
   /// CEO/Founder review dialog
   void _showReviewDialog(TeacherAuditFull audit) {
     final notesController = TextEditingController(
@@ -4847,7 +4429,7 @@ class _AdminAuditDetailPanelState extends State<_AdminAuditDetailPanel> {
                           notes: comment,
                         );
 
-                        if (mounted) {
+                        if (context.mounted) {
                           Navigator.pop(dialogContext);
                           _loadAudits();
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -4888,6 +4470,517 @@ class _AdminAuditDetailPanelState extends State<_AdminAuditDetailPanel> {
         ),
       ),
     );
+  }
+}
+
+/// Opens the Export dialog (Excel report: one teacher, filtered list or all
+/// months) for [audits] — what the screen's Export button opens. Used by the
+/// Flutter frame around the Next.js audit page.
+Future<void> showAdminAuditExportDialog(
+  BuildContext context, {
+  required List<TeacherAuditFull> audits,
+  required List<TeacherAuditFull> allAudits,
+  required String yearMonth,
+}) {
+  return showDialog(
+    context: context,
+    builder: (context) => _ExportDialog(
+      audits: audits,
+      selectedYearMonth: yearMonth,
+      allAudits: allAudits,
+    ),
+  );
+}
+
+/// The Generate Audits flow for teachers: pick teachers, run the generator
+/// with the progress dialog, then report (snackbar or error details). Used by
+/// [AdminAuditScreen] and by the Flutter frame around the Next.js audit page,
+/// so both run the same dialogs and the same generator.
+class AdminAuditGenerateFlow {
+  AdminAuditGenerateFlow({
+    required this.context,
+    required this.yearMonth,
+    required this.audits,
+    required this.onGeneratingChanged,
+    required this.reload,
+  });
+
+  final BuildContext context;
+
+  /// The month the audits are generated for.
+  final String yearMonth;
+
+  /// The audits currently listed (marks "has audit", names in the error list).
+  final List<TeacherAuditFull> Function() audits;
+  final void Function(bool generating) onGeneratingChanged;
+  final Future<void> Function() reload;
+
+  bool get mounted => context.mounted;
+  String get _selectedYearMonth => yearMonth;
+  List<TeacherAuditFull> get _audits => audits();
+  set _isGenerating(bool value) => onGeneratingChanged(value);
+  void setState(VoidCallback fn) => fn();
+  Future<void> _loadAudits() => reload();
+
+  Future<void> showGenerateAuditDialog() => _showGenerateAuditDialog();
+
+  /// Show dialog to generate audits for selected teachers
+  Future<void> _showGenerateAuditDialog() async {
+    // Show smooth loading indicator while fetching teachers
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black.withOpacity(0.3),
+      builder: (context) => Center(
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 16),
+              Text(
+                AppLocalizations.of(context)!.loadingTeachers,
+                style: GoogleFonts.inter(
+                  fontSize: 14,
+                  color: Colors.grey.shade700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    List<Map<String, dynamic>> teachers = [];
+    try {
+      // Use optimized parallel teacher loading
+      teachers = await OptimizedTeacherLoader.loadTeachers();
+
+      if (teachers.isEmpty) {
+        Navigator.pop(context); // Close loading
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                AppLocalizations.of(context)!.noTeachersFoundMakeSureTeachers),
+            backgroundColor: Colors.orange,
+          ),
+        );
+        return;
+      }
+    } catch (e) {
+      Navigator.pop(context); // Close loading
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content:
+                Text(AppLocalizations.of(context)!.errorFetchingTeachersE)),
+      );
+      return;
+    }
+
+    if (!context.mounted) return;
+    Navigator.pop(context); // Close loading
+
+    // Check which teachers already have audits
+    final existingAuditIds = _audits.map((a) => a.oderId).toSet();
+    final Set<String> selectedTeachers = {};
+
+    // Small delay for smooth transition
+    await Future.delayed(const Duration(milliseconds: 150));
+
+    if (!mounted) return;
+
+    String generateDialogSearchQuery = '';
+
+    await showDialog(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final filteredTeachers = generateDialogSearchQuery.isEmpty
+              ? teachers
+              : teachers
+                  .where((teacher) => AppSearch.matchesMap(
+                        query: generateDialogSearchQuery,
+                        data: teacher,
+                      ))
+                  .toList();
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            child: AlertDialog(
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(24)),
+              title: Row(
+                children: [
+                  const Icon(Icons.calculate, color: Color(0xff0386FF)),
+                  const SizedBox(width: 12),
+                  Text(
+                    AppLocalizations.of(context)!.generateAudits,
+                    style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 500,
+                height: 400,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.blue.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.info_outline, color: Colors.blue.shade700),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              AppLocalizations.of(context)!
+                                  .selectTeachersToGenerateRegenerateAudit,
+                              style: GoogleFonts.inter(fontSize: 13),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      onChanged: (value) => setDialogState(
+                          () => generateDialogSearchQuery = value),
+                      decoration: InputDecoration(
+                        hintText: AppLocalizations.of(context)!.searchTeacher,
+                        prefixIcon: const Icon(Icons.search, size: 20),
+                        isDense: true,
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8)),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                      ),
+                      style: GoogleFonts.inter(fontSize: 14),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        TextButton(
+                          onPressed: () {
+                            // Select all visible (filtered) teachers
+                            final ids = filteredTeachers
+                                .map((t) => t['id'] as String)
+                                .toList();
+                            setDialogState(() {
+                              selectedTeachers.addAll(ids);
+                            });
+                          },
+                          child: Text(AppLocalizations.of(context)!.selectAll),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            // Select only visible teachers without audits
+                            final newTeachers = filteredTeachers
+                                .where(
+                                    (t) => !existingAuditIds.contains(t['id']))
+                                .map((t) => t['id'] as String)
+                                .toList();
+                            setDialogState(() {
+                              selectedTeachers.addAll(newTeachers);
+                            });
+                          },
+                          child:
+                              Text(AppLocalizations.of(context)!.selectNewOnly),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            setDialogState(() => selectedTeachers.clear());
+                          },
+                          child:
+                              Text(AppLocalizations.of(context)!.commonClear),
+                        ),
+                      ],
+                    ),
+                    const Divider(),
+                    Expanded(
+                      child: filteredTeachers.isEmpty
+                          ? Center(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.person_search,
+                                      size: 48, color: Colors.grey.shade400),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    generateDialogSearchQuery.isEmpty
+                                        ? AppLocalizations.of(context)!
+                                            .noTeachersFound
+                                        : AppLocalizations.of(context)!
+                                            .noTeachersFoundMakeSureTeachers,
+                                    style: GoogleFonts.inter(
+                                      fontSize: 14,
+                                      color: Colors.grey.shade600,
+                                    ),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ],
+                              ),
+                            )
+                          : ListView.builder(
+                              itemCount: filteredTeachers.length,
+                              itemBuilder: (context, index) {
+                                final teacher = filteredTeachers[index];
+                                final teacherId = teacher['id'] as String;
+                                final hasAudit =
+                                    existingAuditIds.contains(teacherId);
+                                final isSelected =
+                                    selectedTeachers.contains(teacherId);
+
+                                return CheckboxListTile(
+                                  value: isSelected,
+                                  onChanged: (value) {
+                                    setDialogState(() {
+                                      if (value == true) {
+                                        selectedTeachers.add(teacherId);
+                                      } else {
+                                        selectedTeachers.remove(teacherId);
+                                      }
+                                    });
+                                  },
+                                  title: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          teacher['name'] as String,
+                                          style: GoogleFonts.inter(
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ),
+                                      if (hasAudit)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: Colors.blue.shade50,
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                            border: Border.all(
+                                                color: Colors.blue.shade200),
+                                          ),
+                                          child: Text(
+                                            AppLocalizations.of(context)!
+                                                .hasAudit,
+                                            style: GoogleFonts.inter(
+                                              fontSize: 10,
+                                              color: Colors.blue.shade800,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  subtitle: Text(
+                                    teacher['email'] as String,
+                                    style: GoogleFonts.inter(fontSize: 12),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(AppLocalizations.of(context)!.commonCancel),
+                ),
+                ElevatedButton.icon(
+                  onPressed: selectedTeachers.isEmpty
+                      ? null
+                      : () {
+                          Navigator.pop(context);
+                          _generateAuditsForTeachers(
+                            selectedTeachers.toList(),
+                            teachers,
+                          );
+                        },
+                  icon: const Icon(Icons.calculate),
+                  label: Text('Generate (${selectedTeachers.length})'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xff0386FF),
+                    foregroundColor: Colors.white,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Generate audits for selected teachers efficiently
+  Future<void> _generateAuditsForTeachers(
+    List<String> teacherIds,
+    List<Map<String, dynamic>> allTeachers,
+  ) async {
+    // Track dialog for proper closing
+    BuildContext? dialogContext;
+
+    // Progress tracking
+    final progressController =
+        StreamController<_AuditProgressState>.broadcast();
+    final startTime = DateTime.now();
+
+    // Fun messages to keep user entertained
+    final funMessages = [
+      '🔍 Analyzing teaching hours...',
+      '📊 Crunching the numbers...',
+      '📝 Checking form submissions...',
+      '⏰ Calculating punctuality scores...',
+      '🎯 Computing performance metrics...',
+      '💰 Processing payment data...',
+      '📈 Building performance reports...',
+      '✨ Almost there, hang tight!',
+      '🚀 Turbo-charging calculations...',
+      '🧮 Running final computations...',
+    ];
+
+    // Show enhanced progress dialog
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black.withOpacity(0.5),
+      builder: (ctx) {
+        dialogContext = ctx;
+        return _EnhancedProgressDialog(
+          progressStream: progressController.stream,
+          totalTeachers: teacherIds.length,
+          funMessages: funMessages,
+          startTime: startTime,
+        );
+      },
+    );
+
+    setState(() => _isGenerating = true);
+
+    // Use the optimized batch processing with detailed progress
+    final results = await OptimizedAuditGenerator.generateAuditsBatch(
+      teacherIds: teacherIds,
+      yearMonth: _selectedYearMonth,
+      onProgress: (completed, total) {
+        if (!progressController.isClosed) {
+          // Get current teacher name if available
+          String currentTeacher = '';
+          if (completed < allTeachers.length) {
+            currentTeacher = allTeachers[completed]['name'] ??
+                allTeachers[completed]['fullName'] ??
+                '';
+          }
+          progressController.add(_AuditProgressState(
+            progress: completed / total,
+            completed: completed,
+            total: total,
+            currentTeacher: currentTeacher,
+            elapsedSeconds: DateTime.now().difference(startTime).inSeconds,
+          ));
+        }
+      },
+    );
+
+    // Brief delay to show 100% completion
+    if (!progressController.isClosed) {
+      progressController.add(_AuditProgressState(
+        progress: 1.0,
+        completed: teacherIds.length,
+        total: teacherIds.length,
+        currentTeacher: 'Complete!',
+        elapsedSeconds: DateTime.now().difference(startTime).inSeconds,
+        isComplete: true,
+      ));
+      await Future.delayed(const Duration(milliseconds: 500));
+    }
+
+    // Close the dialog safely
+    await progressController.close();
+
+    // Pop dialog using its own context
+    if (dialogContext != null && Navigator.of(dialogContext!).canPop()) {
+      Navigator.of(dialogContext!).pop();
+    }
+
+    if (!mounted) {
+      setState(() => _isGenerating = false);
+      return;
+    }
+
+    // Get detailed error messages FIRST (before clearing)
+    final errorDetails = TeacherAuditService.getLastAuditGenerationErrors();
+
+    // Calculate counts correctly:
+    // - successCount: teachers with successful audits (results[id] == true)
+    // - actualErrorCount: ONLY actual errors (from errorDetails map), NOT skipped teachers
+    // - skippedCount: teachers with false result but NOT in errorDetails (no data available)
+    final successCount = results.values.where((v) => v).length;
+    final actualErrorCount =
+        errorDetails.length; // Only real errors, not skipped
+
+    // Count skipped: teachers with false result but not in errorDetails
+    final skippedTeachers = results.entries
+        .where((e) => !e.value && !errorDetails.containsKey(e.key))
+        .length;
+
+    setState(() => _isGenerating = false);
+    await _loadAudits();
+
+    // Build informative message - only show errors if there are actual errors
+    String message = 'Generated $successCount audit(s)';
+    if (skippedTeachers > 0) {
+      message += '. $skippedTeachers teacher(s) with no data';
+    }
+    if (actualErrorCount > 0) {
+      message += '. $actualErrorCount error(s)';
+    }
+
+    final totalTime = DateTime.now().difference(startTime).inSeconds;
+    message += ' in ${totalTime}s';
+
+    // Show detailed error dialog if there are ACTUAL errors (not skipped)
+    if (actualErrorCount > 0 && errorDetails.isNotEmpty && mounted) {
+      TeacherAuditService.clearLastAuditGenerationErrors();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _showErrorDetailsDialog(errorDetails, successCount, skippedTeachers);
+        }
+      });
+    } else if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              Icon(
+                successCount > 0 ? Icons.check_circle : Icons.info,
+                color: Colors.white,
+                size: 20,
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Text(message)),
+            ],
+          ),
+          backgroundColor: actualErrorCount > 0
+              ? Colors.orange
+              : (skippedTeachers > 0 ? Colors.blue : Colors.green),
+          duration: const Duration(seconds: 4),
+          behavior: SnackBarBehavior.floating,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      );
+    }
   }
 
   /// Show detailed error dialog with all error messages

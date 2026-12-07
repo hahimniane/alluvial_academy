@@ -27,6 +27,7 @@ export const ADMIN_CUTOVER_DOCS = {
   quizReview: "admin_quiz_review_web_cutover",
   bayanah: "admin_bayanah_web_cutover",
   settings: "admin_settings_web_cutover",
+  audit: "admin_audit_web_cutover",
 } as const;
 
 export type AdminCutoverScreen = keyof typeof ADMIN_CUTOVER_DOCS;

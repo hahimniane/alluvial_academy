@@ -1,7 +1,7 @@
 "use client";
 
-import { AuditsAdmin } from "@/components/AuditsAdmin";
+import { AuditAdmin } from "@/components/admin-embed/audit/AuditAdmin";
 
 export default function AuditsPage() {
-  return <AuditsAdmin />;
+  return <AuditAdmin />;
 }
