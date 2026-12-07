@@ -1,7 +1,7 @@
 "use client";
 
-import { ChatAdmin } from "@/components/ChatAdmin";
+import { AdminChat } from "@/components/admin-embed/chat/AdminChat";
 
-export default function ChatPage() {
-  return <ChatAdmin />;
+export default function AdminChatPage() {
+  return <AdminChat />;
 }

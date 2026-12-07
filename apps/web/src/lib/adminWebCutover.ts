@@ -23,6 +23,7 @@ export const ADMIN_CUTOVER_DOCS = {
   classRecordings: "admin_class_recordings_web_cutover",
   surahPodcasts: "admin_surah_podcasts_web_cutover",
   adminHome: "admin_home_web_cutover",
+  chat: "admin_chat_web_cutover",
 } as const;
 
 export type AdminCutoverScreen = keyof typeof ADMIN_CUTOVER_DOCS;

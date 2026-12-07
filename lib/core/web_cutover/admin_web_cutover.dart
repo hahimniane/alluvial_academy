@@ -57,6 +57,9 @@ class AdminWebCutover {
   /// Surah Podcasts (dashboard case 27; teachers and students reach it too).
   static const String surahPodcasts = 'admin_surah_podcasts_web_cutover';
 
+  /// Chat (dashboard case 5).
+  static const String chat = 'admin_chat_web_cutover';
+
   static final Map<String, bool> _cache = {};
 
   /// Whether [adminId] gets the Next.js page behind [docId] on this device.

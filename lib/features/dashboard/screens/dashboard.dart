@@ -318,7 +318,11 @@ class _DashboardPageState extends State<DashboardPage> {
       case 4:
         return const TeacherShiftScreen();
       case 5:
-        return const ChatPage();
+        return AdminWebPageEntry(
+          cutoverDocId: AdminWebCutover.chat,
+          webPath: '/admin/chat/',
+          flutterScreen: (_) => const ChatPage(),
+        );
       case 6:
         return const TimeClockScreen();
       case 7:

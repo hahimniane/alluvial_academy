@@ -736,7 +736,7 @@ function Bubble({
   );
 }
 
-function BubbleBody({ m, uid, mine, textColor, onImage, onVideo }: { m: ChatMessage; uid: string; mine: boolean; textColor: string; onImage: (url: string) => void; onVideo: (url: string, caption: string) => void }) {
+export function BubbleBody({ m, uid, mine, textColor, onImage, onVideo }: { m: ChatMessage; uid: string; mine: boolean; textColor: string; onImage: (url: string) => void; onVideo: (url: string, caption: string) => void }) {
   const meta = m.metadata;
   const url = String(meta.file_url ?? "");
   const caption = String(meta.caption ?? "");
@@ -1069,7 +1069,7 @@ function Composer({
 
 // ─── Dialogs and sheets ────────────────────────────────────────────────────
 
-function Overlay({ children, onClose, align = "center" }: { children: ReactNode; onClose: () => void; align?: "center" | "bottom" }) {
+export function Overlay({ children, onClose, align = "center" }: { children: ReactNode; onClose: () => void; align?: "center" | "bottom" }) {
   useEffect(() => {
     const key = (event: KeyboardEvent) => event.key === "Escape" && onClose();
     window.addEventListener("keydown", key);
@@ -1083,7 +1083,7 @@ function Overlay({ children, onClose, align = "center" }: { children: ReactNode;
   );
 }
 
-function Sheet({ title, children, onClose }: { title?: string; children: ReactNode; onClose: () => void }) {
+export function Sheet({ title, children, onClose }: { title?: string; children: ReactNode; onClose: () => void }) {
   return (
     <Overlay onClose={onClose} align="bottom">
       <div className="rounded-t-3xl bg-white p-4 sm:rounded-3xl">
@@ -1095,7 +1095,7 @@ function Sheet({ title, children, onClose }: { title?: string; children: ReactNo
   );
 }
 
-function Confirm({ title, body, confirm, danger, onClose, onConfirm }: { title: string; body: string; confirm: string; danger?: boolean; onClose: () => void; onConfirm: () => void }) {
+export function Confirm({ title, body, confirm, danger, onClose, onConfirm, cancel = "Cancel" }: { title: string; body: string; confirm: string; danger?: boolean; onClose: () => void; onConfirm: () => void; cancel?: string }) {
   return (
     <Overlay onClose={onClose}>
       <div className="mx-4 rounded-2xl bg-white p-6 shadow-2xl">
@@ -1103,7 +1103,7 @@ function Confirm({ title, body, confirm, danger, onClose, onConfirm }: { title: 
         <p className="mt-2 text-sm text-[#4B5563]">{body}</p>
         <div className="mt-6 flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-semibold text-[#6B7280] hover:bg-[#F3F4F6]">
-            Cancel
+            {cancel}
           </button>
           <button type="button" onClick={onConfirm} className={`rounded-lg px-4 py-2 text-sm font-semibold text-white ${danger ? "bg-[#DC2626]" : "bg-[#0386FF]"}`}>
             {confirm}
@@ -1168,7 +1168,7 @@ function MessageMenu({
   );
 }
 
-function ReactionSheet({ current, onPick, onClose }: { current?: string; onPick: (emoji: string) => void; onClose: () => void }) {
+export function ReactionSheet({ current, onPick, onClose }: { current?: string; onPick: (emoji: string) => void; onClose: () => void }) {
   const [more, setMore] = useState(false);
   return (
     <Sheet onClose={onClose}>
@@ -1218,7 +1218,7 @@ function DeleteSheet({ forEveryone, onClose, onForMe, onForEveryone }: { forEver
   );
 }
 
-function EditDialog({ initial, onClose, onSave }: { initial: string; onClose: () => void; onSave: (value: string) => void }) {
+export function EditDialog({ initial, onClose, onSave, cancel = "Cancel" }: { initial: string; onClose: () => void; onSave: (value: string) => void; cancel?: string }) {
   const [value, setValue] = useState(initial);
   return (
     <Overlay onClose={onClose}>
@@ -1227,7 +1227,7 @@ function EditDialog({ initial, onClose, onSave }: { initial: string; onClose: ()
         <textarea autoFocus value={value} onChange={(e) => setValue(e.target.value)} placeholder="Edit your message..." rows={4} className="mt-3 w-full rounded-xl border border-[#E5E7EB] p-3 text-sm outline-none focus:border-[#0386FF]" />
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-semibold text-[#6B7280] hover:bg-[#F3F4F6]">
-            Cancel
+            {cancel}
           </button>
           <button type="button" onClick={() => onSave(value)} className="rounded-lg bg-[#0386FF] px-4 py-2 text-sm font-semibold text-white">
             Save
@@ -1284,7 +1284,7 @@ function ForwardDialog({ uid, currentChatId, message, text, onClose, onSend }: {
   );
 }
 
-function MediaPreview({ file, kind, onClose, onSend }: { file: File; kind: "image" | "video"; onClose: () => void; onSend: (caption: string) => void }) {
+export function MediaPreview({ file, kind, onClose, onSend }: { file: File; kind: "image" | "video"; onClose: () => void; onSend: (caption: string) => void }) {
   const [caption, setCaption] = useState("");
   const url = useMemo(() => URL.createObjectURL(file), [file]);
   useEffect(() => () => URL.revokeObjectURL(url), [url]);
@@ -1308,7 +1308,7 @@ function MediaPreview({ file, kind, onClose, onSend }: { file: File; kind: "imag
   );
 }
 
-function ImageViewer({ url, onClose }: { url: string; onClose: () => void }) {
+export function ImageViewer({ url, onClose }: { url: string; onClose: () => void }) {
   const [zoom, setZoom] = useState(1);
   return (
     <div className="fixed inset-0 z-[115] flex flex-col bg-black/90" role="dialog" aria-modal="true">
@@ -1331,7 +1331,7 @@ function ImageViewer({ url, onClose }: { url: string; onClose: () => void }) {
   );
 }
 
-function VideoViewer({ url, caption, onClose }: { url: string; caption: string; onClose: () => void }) {
+export function VideoViewer({ url, caption, onClose }: { url: string; caption: string; onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-[115] flex flex-col bg-black" role="dialog" aria-modal="true">
       <div className="flex justify-end p-2">
@@ -1402,7 +1402,7 @@ function MembersDialog({ chat, members, uid, onClose }: { chat: Record<string, u
   );
 }
 
-function Tag({ children }: { children: ReactNode }) {
+export function Tag({ children }: { children: ReactNode }) {
   return <span className="rounded bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#0386FF]">{children}</span>;
 }
 
