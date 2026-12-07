@@ -216,7 +216,7 @@ function AdminSettings() {
                       <ul className="max-h-[260px] overflow-y-auto rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]">
                         {admins.map((a) => (
                           <li key={a.id}>
-                            <label className="flex cursor-pointer items-center gap-3 px-4 py-1.5">
+                            <label className="flex cursor-pointer items-center gap-3 px-4 py-2.5">
                               <input
                                 type="checkbox"
                                 checked={recipients.includes(a.id)}

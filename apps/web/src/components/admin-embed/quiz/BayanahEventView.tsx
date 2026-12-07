@@ -144,10 +144,12 @@ export function BayanahEventView({ eventId, onBack }: { eventId: string; onBack:
 
   const hidden = answersHidden(event?.status ?? "draft", manualHide);
 
+  // Wide: the card fills the column down to the bottom, as in Flutter (the
+  // extra bottom padding keeps the last row clear of the floating buttons).
   const questionsPanel = (
-    <Panel>
+    <Panel className={wide ? "flex flex-col pb-20" : ""}>
       {questions.length === 0 ? (
-        <p className="py-7 text-center text-[#64748B]">No questions yet — add your first one.</p>
+        <p className={`py-7 text-center text-[#64748B] ${wide ? "my-auto" : ""}`}>No questions yet — add your first one.</p>
       ) : (
         <>
           <p className="mb-2 font-extrabold" style={{ color: INK }}>
@@ -193,14 +195,14 @@ export function BayanahEventView({ eventId, onBack }: { eventId: string; onBack:
         ) : null}
       </header>
 
-      <section className="min-h-0 flex-1 overflow-y-auto pb-24">
+      <section className={`min-h-0 flex-1 overflow-y-auto ${wide ? "" : "pb-24"}`}>
         {event === null ? (
           <div className="grid h-full place-items-center" role="status" aria-label="Loading">
             <Spinner size={36} className="border-[4px] border-[#0386FF]" />
           </div>
         ) : wide ? (
-          <div className="flex items-start gap-4 p-4">
-            <div className="min-w-0 flex-[3]">{questionsPanel}</div>
+          <div className="flex min-h-full items-start gap-4 p-4">
+            <div className="flex min-w-0 flex-[3] self-stretch">{questionsPanel}</div>
             <div className="min-w-0 flex-[2]">
               <HostPanel event={event} players={players} busy={busy} now={now} autoReveal={autoReveal} setAutoReveal={setAutoReveal} run={run} eventId={eventId} say={say} />
             </div>
@@ -251,8 +253,8 @@ export function BayanahEventView({ eventId, onBack }: { eventId: string; onBack:
   );
 }
 
-function Panel({ children }: { children: ReactNode }) {
-  return <div className="w-full rounded-2xl border border-[#E2E8F0] bg-white p-3.5">{children}</div>;
+function Panel({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return <div className={`w-full rounded-2xl border border-[#E2E8F0] bg-white p-3.5 ${className}`}>{children}</div>;
 }
 
 function Fab({ color, onClick, icon, children }: { color: string; onClick: () => void; icon: ReactNode; children: ReactNode }) {
