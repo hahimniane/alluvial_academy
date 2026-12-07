@@ -199,4 +199,12 @@ void main() {
     expect(await AdminWebCutover.shouldUseWebPage(AdminWebCutover.audit, 'a1'),
         isFalse);
   });
+
+  test('the classes screen has its own switch and stays on Flutter off the web',
+      () async {
+    expect(AdminWebCutover.zoom, 'admin_zoom_web_cutover');
+    AdminWebCutover.reset();
+    expect(await AdminWebCutover.shouldUseWebPage(AdminWebCutover.zoom, 'a1'),
+        isFalse);
+  });
 }

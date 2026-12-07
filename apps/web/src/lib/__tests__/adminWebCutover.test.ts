@@ -36,6 +36,7 @@ test("each screen has its own switch, matching the Dart ids", () => {
     "admin_student_progress_web_cutover",
     "admin_surah_podcasts_web_cutover",
     "admin_timesheet_review_web_cutover",
+    "admin_zoom_web_cutover",
   ]);
 });
 

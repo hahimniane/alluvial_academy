@@ -33,7 +33,7 @@ import '../../website_management/public_site_cms/public_site_cms_screen.dart';
 import '../../../core/web_cutover/admin_web_cutover.dart';
 import '../../../core/web_cutover/admin_web_page_entry.dart';
 import '../../../core/web_cutover/admin_web_page_frame.dart';
-import '../../zoom/screens/zoom_screen.dart';
+import '../../zoom/screens/admin_zoom_entry.dart';
 import '../../notifications/screens/send_notification_screen.dart';
 import '../../enrollment_management/screens/admin_student_applicants_web_frame.dart';
 import '../../enrollment_management/screens/enrollment_management_screen.dart';
@@ -345,7 +345,10 @@ class _DashboardPageState extends State<DashboardPage> {
       case 11:
         return const AdminTasksEntry();
       case 12:
-        return const ZoomScreen();
+        // Web admins named by settings/admin_zoom_web_cutover get the Next.js
+        // Classes page in this content area; teachers, students and native
+        // apps keep ZoomScreen.
+        return const AdminZoomEntry();
       case 13:
         return const TestRoleSystemScreen();
       case 14:
