@@ -17,6 +17,7 @@ export const ADMIN_CUTOVER_DOCS = {
   decisionHistory: "admin_decision_history_web_cutover",
   noShowAlerts: "admin_no_show_alerts_web_cutover",
   sendNotification: "admin_send_notification_web_cutover",
+  timesheetReview: "admin_timesheet_review_web_cutover",
 } as const;
 
 export type AdminCutoverScreen = keyof typeof ADMIN_CUTOVER_DOCS;
