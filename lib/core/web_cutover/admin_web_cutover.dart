@@ -40,6 +40,8 @@ class AdminWebCutover {
 
   /// Timesheet Review (dashboard case 7).
   static const String timesheetReview = 'admin_timesheet_review_web_cutover';
+  /// The admin home, where admins land after login (dashboard case 0).
+  static const String adminHome = 'admin_home_web_cutover';
 
   /// Student Progress (dashboard case 25; the student menu's Progress item).
   static const String studentProgress = 'admin_student_progress_web_cutover';

@@ -74,6 +74,7 @@ for (const embeddedRoute of [
   ["admin", "student-attendance"],
   ["admin", "recordings"],
   ["admin", "surah-podcasts"],
+  ["admin", "home"],
   ["teacher", "job-board"],
 ]) {
   await writeFile(

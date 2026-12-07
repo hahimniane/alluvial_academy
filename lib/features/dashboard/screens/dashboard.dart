@@ -1,5 +1,5 @@
 // ignore_for_file: library_private_types_in_public_api
-import 'admin_dashboard_screen.dart';
+import 'admin_home_entry.dart';
 import '../../chat/screens/chat_page.dart';
 import '../../forms/screens/form_screen.dart';
 import '../../forms/screens/admin_all_submissions_screen.dart';
@@ -294,7 +294,10 @@ class _DashboardPageState extends State<DashboardPage> {
     // Only the requested index is created.
     switch (index) {
       case 0:
-        return AdminDashboard(
+        // Web admins named by settings/admin_home_web_cutover get the Next.js
+        // admin home in this content area; every other role and native app
+        // keeps AdminDashboard.
+        return AdminHomeEntry(
           refreshTrigger: _refreshTrigger,
           onNavigate: _onItemTapped,
         );
