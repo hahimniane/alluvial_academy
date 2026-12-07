@@ -86,7 +86,7 @@ import {
   type ExportTeacher,
 } from "@/lib/applicantExport";
 import { downloadWorkbook, type Sheet } from "@/lib/xlsx";
-import { loadTeacherApplications } from "@/components/TeacherApplicantsAdmin";
+import { loadTeacherApplications } from "@/lib/teacherApplicationsExport";
 
 const EXPORT_LABELS: Record<"view" | "students" | "teachers" | "everything", string> = {
   view: "applicants_view",

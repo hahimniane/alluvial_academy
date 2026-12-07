@@ -1,528 +1,620 @@
 "use client";
 
-import Link from "next/link";
 import { onAuthStateChanged, type User } from "firebase/auth";
-import { collection, doc, getDocs, limit, orderBy, query, serverTimestamp, Timestamp, updateDoc } from "firebase/firestore";
-import { useEffect, useMemo, useState } from "react";
-import {
-  Calendar,
-  Check,
-  ChevronDown,
-  Download,
-  Eye,
-  Inbox,
-  Lock,
-  MoreVertical,
-  Users,
-  X,
-} from "lucide-react";
-import { AdminDashboardShell } from "@/components/AdminDashboardShell";
+import { collection, doc, getDoc, onSnapshot, orderBy, query, serverTimestamp, updateDoc } from "firebase/firestore";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Calendar, Check, Download, Eye, FileSpreadsheet, FileText, Inbox, Lock, MoreVertical, Users, X } from "lucide-react";
 import { auth, db } from "@/lib/firebase";
 import { isCurrentUserAdmin } from "@/lib/userRoles";
-import { tr, dateLocale} from "@/lib/i18n";
+import { tr } from "@/lib/i18n";
+import { downloadWorkbook } from "@/lib/xlsx";
+import { downloadCsv, toCsv } from "@/lib/finance/csv";
+import {
+  DEFAULT_TEACHER_STATUS_FILTER,
+  TEACHER_APPLICANTS_CUTOVER_DOC,
+  TEACHER_EXPORT_HEADERS,
+  TEACHER_STATUS_ACTIONS,
+  TEACHER_STATUS_FILTERS,
+  exportFileStamp,
+  filterTeacherApplications,
+  isIslamicStudiesProgram,
+  normalizeTeacherApplication,
+  statusTone,
+  statusUpdateFields,
+  teacherApplicantsCutoverAllows,
+  teacherExportRows,
+  type DateRange,
+  type TeacherApplicationRow,
+  type TeacherStatusAction,
+  type TeacherStatusFilter,
+} from "@/lib/teacherApplicants";
 
-type AccessState = "checking" | "signedOut" | "allowed" | "denied";
-type TeacherStatus = "All" | "Pending" | "Reviewed" | "Approved" | "Rejected";
+type Access = "checking" | "signedOut" | "denied" | "notMoved" | "allowed";
+type Toast = { text: string; tone: "ok" | "error" | "warn" } | null;
 
-export type TeacherApplicationRow = {
-  id: string;
-  firstName: string;
-  lastName: string;
-  fullName: string;
-  email: string;
-  phoneNumber: string;
-  currentLocation: string;
-  gender: string;
-  nationality: string;
-  currentStatus: string;
-  teachingPrograms: string[];
-  englishSubjects: string[];
-  languages: string[];
-  timeDiscipline: string;
-  scheduleBalance: string;
-  tajwidLevel: string;
-  quranMemorization: string;
-  arabicProficiency: string;
-  interestReason: string;
-  electricityAccess: string;
-  teachingComfort: string;
-  availabilityStart: string;
-  teachingDevice: string;
-  internetAccess: string;
-  status: string;
-  submittedAt: Date | null;
-};
-
-const filters: TeacherStatus[] = ["All", "Pending", "Reviewed", "Approved", "Rejected"];
-
+/**
+ * Admin Teacher Applicants. Renders only inside the Flutter web app's content
+ * area (same-origin iframe, `?embed=1`), and only for admins that
+ * settings/admin_teacher_applicants_web_cutover moves here; a direct visit
+ * goes to the Flutter app. Feature IDs: docs/migrations/admin-teacher-applicants.
+ */
 export function TeacherApplicantsAdmin() {
-  const [access, setAccess] = useState<AccessState>("checking");
-  const [user, setUser] = useState<User | null>(null);
+  const [embedded, setEmbedded] = useState(false);
+  const [access, setAccess] = useState<Access>("checking");
   const [applications, setApplications] = useState<TeacherApplicationRow[]>([]);
-  const [activeFilter, setActiveFilter] = useState<TeacherStatus>("Pending");
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState("");
+  const [filter, setFilter] = useState<TeacherStatusFilter>(DEFAULT_TEACHER_STATUS_FILTER);
+  const [range, setRange] = useState<DateRange>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [details, setDetails] = useState<TeacherApplicationRow | null>(null);
-  const [showDateControls, setShowDateControls] = useState(false);
-  const [dateStart, setDateStart] = useState("");
-  const [dateEnd, setDateEnd] = useState("");
+  const [exportOpen, setExportOpen] = useState(false);
+  const [toast, setToast] = useState<Toast>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    let mounted = true;
-    return onAuthStateChanged(auth, async (nextUser) => {
-      if (!mounted) return;
-      setUser(nextUser);
-      setMessage("");
-      if (!nextUser) {
-        setAccess("signedOut");
-        setLoading(false);
-        return;
-      }
-
-      setAccess("checking");
-      setLoading(true);
-      try {
-        const allowed = await isCurrentUserAdmin(nextUser);
-        if (!mounted) return;
-        if (!allowed) {
-          setAccess("denied");
-          setLoading(false);
-          return;
-        }
-        setAccess("allowed");
-        const rows = await loadTeacherApplications();
-        if (mounted) setApplications(rows);
-      } catch (error) {
-        if (mounted) setMessage(error instanceof Error ? error.message : "Could not load teacher applications.");
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    });
+    const inFlutterFrame = window.self !== window.top || new URLSearchParams(window.location.search).has("embed");
+    if (inFlutterFrame) setEmbedded(true);
+    else window.location.replace("/app/");
   }, []);
 
-  const filteredApplications = useMemo(() => {
-    return applications.filter((application) => {
-      const statusMatches = activeFilter === "All" || application.status.toLowerCase() === activeFilter.toLowerCase();
-      const submitted = application.submittedAt;
-      const startMatches = !dateStart || (submitted && submitted >= startOfDay(dateStart));
-      const endMatches = !dateEnd || (submitted && submitted <= endOfDay(dateEnd));
-      return statusMatches && startMatches && endMatches;
-    });
-  }, [activeFilter, applications, dateEnd, dateStart]);
-
+  // TA-001: admin (or admin among available roles) + the cutover switch.
   useEffect(() => {
-    setSelectedIds((current) => new Set([...current].filter((id) => filteredApplications.some((application) => application.id === id))));
-  }, [filteredApplications]);
+    let mounted = true;
+    const stop = onAuthStateChanged(auth, async (nextUser: User | null) => {
+      if (!mounted) return;
+      if (!nextUser) {
+        setAccess("signedOut");
+        return;
+      }
+      setAccess("checking");
+      try {
+        if (!(await isCurrentUserAdmin(nextUser))) {
+          if (mounted) setAccess("denied");
+          return;
+        }
+        const snap = await getDoc(doc(db, TEACHER_APPLICANTS_CUTOVER_DOC.collection, TEACHER_APPLICANTS_CUTOVER_DOC.id));
+        const moved = teacherApplicantsCutoverAllows(snap.exists() ? snap.data() : null, nextUser.uid);
+        if (mounted) setAccess(moved ? "allowed" : "notMoved");
+      } catch {
+        if (mounted) setAccess("denied");
+      }
+    });
+    return () => {
+      mounted = false;
+      stop();
+    };
+  }, []);
 
-  async function refreshApplications() {
+  // TA-002: live list, newest first, every application (no page limit).
+  useEffect(() => {
+    if (access !== "allowed") return;
     setLoading(true);
-    setMessage("");
-    try {
-      setApplications(await loadTeacherApplications());
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not load teacher applications.");
-    } finally {
-      setLoading(false);
-    }
+    const stop = onSnapshot(
+      query(collection(db, "teacher_applications"), orderBy("submitted_at", "desc")),
+      (snap) => {
+        setApplications(snap.docs.map((d) => normalizeTeacherApplication(d.id, d.data())));
+        setLoading(false);
+      },
+      () => setLoading(false),
+    );
+    return stop;
+  }, [access]);
+
+  const visible = useMemo(() => filterTeacherApplications(applications, filter, range), [applications, filter, range]);
+
+  // Selection only ever holds rows that are on screen.
+  useEffect(() => {
+    setSelectedIds((current) => {
+      const next = new Set([...current].filter((id) => visible.some((app) => app.id === id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [visible]);
+
+  useEffect(() => () => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+  }, []);
+
+  function showToast(next: NonNullable<Toast>) {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast(next);
+    toastTimer.current = setTimeout(() => setToast(null), 4000);
   }
 
-  async function updateApplicationStatus(application: TeacherApplicationRow, nextStatus: Exclude<TeacherStatus, "All">) {
-    if (!auth.currentUser) {
-      setMessage("Sign in with an administrator account before updating applications.");
+  async function updateStatus(id: string, newStatus: TeacherStatusAction) {
+    const current = auth.currentUser;
+    if (!current) {
+      showToast({ text: tr("You must be logged in"), tone: "error" });
       return;
     }
-    setMessage("");
     try {
-      await updateDoc(doc(db, "teacher_applications", application.id), {
-        status: nextStatus,
-        reviewed_by: auth.currentUser.uid,
-        reviewed_at: serverTimestamp(),
-      });
-      setMessage(`Status updated to ${nextStatus}`);
-      await refreshApplications();
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not update status.");
+      await updateDoc(doc(db, "teacher_applications", id), statusUpdateFields(newStatus, current.uid, serverTimestamp()));
+      showToast({ text: tr("Status updated to {status}", { status: newStatus }), tone: "ok" });
+    } catch {
+      showToast({ text: tr("Error updating status"), tone: "error" });
     }
   }
 
   async function markSelectedReviewed() {
-    const selected = filteredApplications.filter((application) => selectedIds.has(application.id));
-    for (const application of selected) {
-      await updateApplicationStatus(application, "Reviewed");
-    }
+    const ids = [...selectedIds];
+    for (const id of ids) await updateStatus(id, "Reviewed");
     setSelectedIds(new Set());
   }
 
-  function exportCsv() {
-    const headers = ["ID", "Name", "Email", "Phone", "Location", "Nationality", "Programs", "Languages", "Status", "Submitted At"];
-    const rows = filteredApplications.map((application) => [
-      application.id,
-      application.fullName,
-      application.email,
-      application.phoneNumber,
-      application.currentLocation,
-      application.nationality,
-      application.teachingPrograms.join(", "),
-      application.languages.join(", "),
-      application.status,
-      formatDateTime(application.submittedAt),
-    ]);
-    const csv = [headers, ...rows]
-      .map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(","))
-      .join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `teacher_applications_${new Date().toISOString().slice(0, 10).replaceAll("-", "")}.csv`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+  function changeFilter(next: TeacherStatusFilter) {
+    setFilter(next);
+    setSelectedIds(new Set());
   }
 
-  if (access !== "allowed") {
-    return <TeacherApplicantsAccessPrompt access={access} />;
+  function changeRange(next: DateRange) {
+    setRange(next);
+    setSelectedIds(new Set());
   }
 
-  const allVisibleSelected = filteredApplications.length > 0 && filteredApplications.every((application) => selectedIds.has(application.id));
+  function openExport() {
+    if (visible.length === 0) {
+      showToast({ text: tr("No data found to export"), tone: "warn" });
+      return;
+    }
+    setExportOpen(true);
+  }
+
+  function runExport(format: "xlsx" | "csv") {
+    const base = `teacher_applications_${exportFileStamp(new Date())}`;
+    const rows = teacherExportRows(visible);
+    if (format === "xlsx") downloadWorkbook([{ name: "Sheet1", headers: TEACHER_EXPORT_HEADERS, rows }], `${base}.xlsx`);
+    else downloadCsv(`${base}.csv`, toCsv(TEACHER_EXPORT_HEADERS, rows));
+    setExportOpen(false);
+  }
+
+  if (!embedded) return null;
+  if (access !== "allowed") return <AccessPrompt access={access} />;
+
+  const allSelected = visible.length > 0 && visible.every((app) => selectedIds.has(app.id));
 
   return (
-    <AdminDashboardShell activeLabel="Teacher Applicants" breadcrumb="People / Teacher Applicants">
-      <main className="min-h-[calc(100vh-56px)] bg-white text-[#111827]">
-        <header className="lg:hidden">
-          <div className="grid min-h-14 grid-cols-[48px_1fr_48px] items-center bg-white px-3">
-            <button type="button" aria-label={tr("Menu")} className="grid h-11 w-11 place-items-center rounded-xl">
-              <span className="h-0.5 w-4 bg-current" />
-              <span className="-mt-5 h-0.5 w-4 bg-current" />
-            </button>
-            <div className="min-w-0 text-center">
-              <div className="truncate text-sm font-black">{tr("Alluwal Education Hub")}</div>
-            </div>
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-[#009688] text-[11px] font-black text-white">
-              {initialsFor(user)}
-            </span>
+    <main className="min-h-screen bg-white text-[#111827]">
+      <section className="border-b border-[#E5E7EB] bg-white p-6">
+        <div className="flex items-center gap-4">
+          <Users className="shrink-0 text-[#8B5CF6]" size={32} aria-hidden />
+          <div className="min-w-0 flex-1">
+            <h1 className="text-2xl font-bold leading-tight">{tr("Teacher Applicants")}</h1>
+            <p className="text-sm text-[#6B7280]">{tr("{count} total applications", { count: applications.length })}</p>
           </div>
-        </header>
-
-        <section className="border-b border-[#E5E7EB] bg-white px-6 py-6">
-          <div className="flex items-center gap-4">
-            <Users className="shrink-0 text-[#8B5CF6]" size={32} />
-            <div className="min-w-0 flex-1">
-              <h1 className="text-2xl font-bold leading-tight text-[#111827]">{tr("Teacher Applicants")}</h1>
-              <p className="mt-1 text-sm text-[#6B7280]">{applications.length} {tr("total applications")}</p>
-            </div>
-            {selectedIds.size > 0 ? (
-              <button
-                type="button"
-                onClick={markSelectedReviewed}
-                className="hidden min-h-10 items-center gap-2 rounded-lg bg-[#8B5CF6] px-4 text-sm font-semibold text-white sm:inline-flex"
-              >
-                <Check size={17} />
-                {tr("Mark As Reviewed")}
-              </button>
-            ) : null}
+          {selectedIds.size > 0 ? (
             <button
               type="button"
-              onClick={exportCsv}
-              className="grid h-10 w-10 place-items-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
-              aria-label={tr("Export To Csv")}
+              onClick={markSelectedReviewed}
+              className="inline-flex min-h-10 items-center gap-2 rounded-full bg-[#8B5CF6] px-4 text-sm font-semibold text-white hover:bg-[#7C3AED]"
             >
-              <Download size={20} />
+              <Check size={18} />
+              {tr("Mark As Reviewed")}
             </button>
-          </div>
-        </section>
+          ) : null}
+          <button
+            type="button"
+            onClick={openExport}
+            title={tr("Export To Csv")}
+            aria-label={tr("Export To Csv")}
+            className="grid h-10 w-10 place-items-center rounded-full text-[#374151] hover:bg-[#F3F4F6]"
+          >
+            <Download size={22} />
+          </button>
+        </div>
+      </section>
 
-        <section className="overflow-x-auto border-b border-[#E5E7EB] bg-[#F9FAFB] px-6 py-4">
-          <div className="flex min-w-max items-center gap-2 lg:min-w-0">
-            {filters.map((filter) => {
-              const selected = activeFilter === filter;
-              return (
-                <button
-                  key={filter}
-                  type="button"
-                  onClick={() => {
-                    setActiveFilter(filter);
-                    setSelectedIds(new Set());
-                  }}
-                  className={`inline-flex min-h-9 items-center gap-2 rounded-lg border px-4 text-sm ${
-                    selected ? "border-[#DDD6FE] bg-[#EDE9FE] text-[#5B21B6]" : "border-[#D1D5DB] bg-white text-[#374151]"
-                  }`}
-                >
-                  {selected ? <Check size={15} /> : null}
-                  {filter}
-                </button>
-              );
-            })}
-            <div className="hidden flex-1 lg:block" />
-            <div className="relative">
+      <section className="border-b border-[#E5E7EB] bg-[#F9FAFB] px-6 py-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {TEACHER_STATUS_FILTERS.map((option) => {
+            const selected = filter === option;
+            return (
               <button
+                key={option}
                 type="button"
-                onClick={() => setShowDateControls((current) => !current)}
-                className="inline-flex min-h-9 items-center gap-2 rounded-full border border-[#9CA3AF] bg-white px-5 text-sm text-[#007AFF]"
+                aria-pressed={selected}
+                onClick={() => changeFilter(option)}
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-3 text-sm ${
+                  selected ? "border-[#C4B5FD] bg-[#EDE9FE] text-[#4C1D95]" : "border-[#D1D5DB] bg-white text-[#374151]"
+                }`}
               >
-                <Calendar size={16} />
-                {dateStart || dateEnd ? `${shortDateLabel(dateStart) || "Start"} - ${shortDateLabel(dateEnd) || "End"}` : tr("Select Date Range")}
-                <ChevronDown size={15} className="text-[#6B7280]" />
+                {selected ? <Check size={15} className="text-[#8B5CF6]" /> : null}
+                {tr(option)}
               </button>
-              {showDateControls ? (
-                <div className="absolute right-0 z-20 mt-2 w-[280px] rounded-xl border border-black/10 bg-white p-3 shadow-xl">
-                  <label className="block text-xs font-bold text-[#6B7280]" htmlFor="teacher-applications-start">
-                    {tr("Start date")}
-                  </label>
-                  <input
-                    id="teacher-applications-start"
-                    type="date"
-                    value={dateStart}
-                    onChange={(event) => setDateStart(event.target.value)}
-                    className="mt-1 h-10 w-full rounded-lg border border-[#D1D5DB] px-3 text-sm"
-                  />
-                  <label className="mt-3 block text-xs font-bold text-[#6B7280]" htmlFor="teacher-applications-end">
-                    {tr("End date")}
-                  </label>
-                  <input
-                    id="teacher-applications-end"
-                    type="date"
-                    value={dateEnd}
-                    onChange={(event) => setDateEnd(event.target.value)}
-                    className="mt-1 h-10 w-full rounded-lg border border-[#D1D5DB] px-3 text-sm"
-                  />
-                  <div className="mt-3 flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDateStart("");
-                        setDateEnd("");
-                      }}
-                      className="rounded-lg px-3 py-2 text-sm font-semibold text-[#6B7280]"
-                    >
-                      {tr("Clear")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowDateControls(false)}
-                      className="rounded-lg bg-[#111827] px-3 py-2 text-sm font-semibold text-white"
-                    >
-                      {tr("Apply")}
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          </div>
-        </section>
+            );
+          })}
+          <div className="flex-1" />
+          <DateRangeControl range={range} onChange={changeRange} />
+          {range ? (
+            <button type="button" onClick={() => changeRange(null)} className="rounded-lg px-3 py-2 text-sm font-semibold text-[#8B5CF6] hover:bg-[#F3F4F6]">
+              {tr("Clear")}
+            </button>
+          ) : null}
+        </div>
+      </section>
 
-        {message ? (
-          <div className="mx-6 mt-4 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-3 text-sm font-semibold text-[#3730A3]">
-            {message}
+      {loading ? (
+        <div className="grid min-h-[360px] place-items-center" role="status" aria-label={tr("Loading")}>
+          <div className="h-10 w-10 animate-spin rounded-full border-4 border-[#EDE9FE] border-t-[#8B5CF6]" />
+        </div>
+      ) : visible.length === 0 ? (
+        <div className="grid min-h-[420px] place-items-center text-center">
+          <div>
+            <Inbox className="mx-auto text-[#9CA3AF]" size={64} aria-hidden />
+            <p className="mt-4 text-lg text-[#4B5563]">{tr("No Applications Found")}</p>
           </div>
-        ) : null}
-
-        {loading ? (
-          <div className="grid min-h-[360px] place-items-center">
-            <div className="h-10 w-10 animate-spin rounded-full border-4 border-[#EDE9FE] border-t-[#8B5CF6]" />
-          </div>
-        ) : filteredApplications.length === 0 ? (
-          <EmptyState />
-        ) : (
-          <section className="overflow-x-auto">
-            <table className="min-w-[1080px] border-collapse text-left text-sm">
-              <thead className="bg-[#F3F4F6] text-sm font-semibold text-[#374151]">
-                <tr>
-                  <th className="w-[60px] border border-[#E5E7EB] px-5 py-4">
-                    <input
-                      type="checkbox"
-                      aria-label={tr("Select all applications")}
-                      checked={allVisibleSelected}
-                      onChange={(event) => {
-                        if (event.target.checked) setSelectedIds(new Set(filteredApplications.map((application) => application.id)));
-                        else setSelectedIds(new Set());
-                      }}
-                      className="h-5 w-5 rounded border-[#6B7280]"
-                    />
+        </div>
+      ) : (
+        <section className="overflow-x-auto">
+          <table className="w-full min-w-[1100px] border-collapse text-left text-[13px]">
+            <thead className="bg-[#F3F4F6] text-sm font-semibold text-[#374151]">
+              <tr>
+                <th className="w-[60px] border border-[#E5E7EB] px-3 py-3 text-center">
+                  <input
+                    type="checkbox"
+                    aria-label={tr("Select all applications")}
+                    checked={allSelected}
+                    onChange={(e) => setSelectedIds(e.target.checked ? new Set(visible.map((app) => app.id)) : new Set())}
+                    className="h-[18px] w-[18px] accent-[#8B5CF6]"
+                  />
+                </th>
+                {["Name", "Programs", "Languages", "Location", "Status", "Submitted", "Actions"].map((heading) => (
+                  <th key={heading} className="border border-[#E5E7EB] p-3">
+                    {tr(heading)}
                   </th>
-                  {["Name", "Programs", "Languages", "Location", "Status", "Submitted", "Actions"].map((heading) => (
-                    <th key={heading} className="border border-[#E5E7EB] px-3 py-4">
-                      {heading}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {filteredApplications.map((application) => (
-                  <TeacherApplicationTableRow
-                    key={application.id}
-                    application={application}
-                    selected={selectedIds.has(application.id)}
-                    onSelect={(selected) => {
-                      setSelectedIds((current) => {
-                        const next = new Set(current);
-                        if (selected) next.add(application.id);
-                        else next.delete(application.id);
-                        return next;
-                      });
-                    }}
-                    onView={() => setDetails(application)}
-                    onStatusUpdate={(status) => updateApplicationStatus(application, status)}
-                  />
                 ))}
-              </tbody>
-            </table>
-          </section>
-        )}
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((app) => (
+                <Row
+                  key={app.id}
+                  app={app}
+                  selected={selectedIds.has(app.id)}
+                  onSelect={(checked) =>
+                    setSelectedIds((current) => {
+                      const next = new Set(current);
+                      if (checked) next.add(app.id);
+                      else next.delete(app.id);
+                      return next;
+                    })
+                  }
+                  onView={() => setDetails(app)}
+                  onStatus={(status) => updateStatus(app.id, status)}
+                />
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
 
-        {details ? <TeacherApplicationDetails application={details} onClose={() => setDetails(null)} /> : null}
-      </main>
-    </AdminDashboardShell>
+      {details ? <DetailsDialog app={details} onClose={() => setDetails(null)} /> : null}
+      {exportOpen ? <ExportDialog onPick={runExport} onClose={() => setExportOpen(false)} /> : null}
+
+      {toast ? (
+        <div
+          role="status"
+          className={`fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 rounded-lg px-4 py-3 text-sm font-semibold text-white shadow-lg ${
+            toast.tone === "ok" ? "bg-[#16A34A]" : toast.tone === "warn" ? "bg-[#F59E0B]" : "bg-[#DC2626]"
+          }`}
+        >
+          {toast.text}
+        </div>
+      ) : null}
+    </main>
   );
 }
 
-function TeacherApplicationTableRow({
-  application,
+function Row({
+  app,
   selected,
   onSelect,
   onView,
-  onStatusUpdate,
+  onStatus,
 }: {
-  application: TeacherApplicationRow;
+  app: TeacherApplicationRow;
   selected: boolean;
-  onSelect: (selected: boolean) => void;
+  onSelect: (checked: boolean) => void;
   onView: () => void;
-  onStatusUpdate: (status: Exclude<TeacherStatus, "All">) => void;
+  onStatus: (status: TeacherStatusAction) => void;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
+
   return (
     <tr className="text-[#374151]">
-      <td className="border border-[#E5E7EB] px-5 py-3">
+      <td className="border border-[#E5E7EB] px-3 py-2 text-center">
         <input
           type="checkbox"
-          aria-label={`Select ${application.fullName}`}
+          aria-label={tr("Select {name}", { name: app.fullName })}
           checked={selected}
-          onChange={(event) => onSelect(event.target.checked)}
-          className="h-5 w-5 rounded border-[#6B7280]"
+          onChange={(e) => onSelect(e.target.checked)}
+          className="h-[18px] w-[18px] accent-[#8B5CF6]"
         />
       </td>
-      <TableCell>{application.fullName}</TableCell>
-      <TableCell>{application.teachingPrograms.join(", ")}</TableCell>
-      <TableCell>{application.languages.join(", ")}</TableCell>
-      <TableCell>{application.currentLocation}</TableCell>
-      <td className="border border-[#E5E7EB] px-3 py-3">
-        <StatusPill status={application.status} />
+      <Cell>{app.fullName}</Cell>
+      <Cell>{app.teachingPrograms.join(", ")}</Cell>
+      <Cell>{app.languages.join(", ")}</Cell>
+      <Cell>{app.currentLocation}</Cell>
+      <td className="border border-[#E5E7EB] px-3 py-2">
+        <StatusPill status={app.status} />
       </td>
-      <TableCell>{formatDate(application.submittedAt)}</TableCell>
-      <td className="border border-[#E5E7EB] px-3 py-3">
-        <div className="flex items-center justify-center gap-4">
-          <button type="button" onClick={onView} className="text-[#6B7280] hover:text-[#111827]" aria-label={`View ${application.fullName}`}>
+      <Cell>{app.submittedAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</Cell>
+      <td className="border border-[#E5E7EB] px-1 py-2">
+        <div className="flex items-center justify-center gap-1">
+          <button
+            type="button"
+            onClick={onView}
+            title={tr("View Details")}
+            aria-label={tr("View details for {name}", { name: app.fullName })}
+            className="grid h-8 w-8 place-items-center rounded-full text-[#374151] hover:bg-[#F3F4F6]"
+          >
             <Eye size={18} />
           </button>
-          <label className="relative grid h-8 w-8 place-items-center text-[#6B7280]" aria-label={`Change status for ${application.fullName}`}>
-            <MoreVertical size={18} />
-            <select
-              aria-label={`Change status for ${application.fullName}`}
-              value=""
-              onChange={(event) => {
-                const value = event.target.value as Exclude<TeacherStatus, "All">;
-                if (value) onStatusUpdate(value);
-              }}
-              className="absolute inset-0 cursor-pointer opacity-0"
+          <div className="relative" ref={menuRef}>
+            <button
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-label={tr("Change status for {name}", { name: app.fullName })}
+              onClick={() => setMenuOpen((open) => !open)}
+              className="grid h-8 w-8 place-items-center rounded-full text-[#374151] hover:bg-[#F3F4F6]"
             >
-              <option value="" disabled>
-                {tr("Actions")}
-              </option>
-              <option value="Reviewed">{tr("Mark As Reviewed")}</option>
-              <option value="Approved">{tr("Approve")}</option>
-              <option value="Rejected">{tr("Reject")}</option>
-              <option value="Pending">{tr("Mark As Pending")}</option>
-            </select>
-          </label>
+              <MoreVertical size={18} />
+            </button>
+            {menuOpen ? (
+              <div role="menu" className="absolute right-0 z-30 mt-1 w-48 rounded-lg border border-black/10 bg-white py-1 shadow-xl">
+                {TEACHER_STATUS_ACTIONS.map((action) => (
+                  <button
+                    key={action.value}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onStatus(action.value);
+                    }}
+                    className="block w-full px-4 py-2.5 text-left text-sm text-[#111827] hover:bg-[#F3F4F6]"
+                  >
+                    {tr(action.label)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
         </div>
       </td>
     </tr>
   );
 }
 
-function TableCell({ children }: { children: string }) {
+function Cell({ children }: { children: string }) {
   return (
-    <td className="max-w-[190px] overflow-hidden text-ellipsis whitespace-nowrap border border-[#E5E7EB] px-3 py-3 text-[13px]">
-      {children || "-"}
+    <td className="max-w-[220px] select-text overflow-hidden text-ellipsis whitespace-nowrap border border-[#E5E7EB] p-3" title={children}>
+      {children}
     </td>
   );
 }
 
+const PILL: Record<ReturnType<typeof statusTone>, string> = {
+  pending: "border-[#FDBA74] bg-[#FFF7ED] text-[#EA580C]",
+  reviewed: "border-[#93C5FD] bg-[#EFF6FF] text-[#2563EB]",
+  approved: "border-[#86EFAC] bg-[#F0FDF4] text-[#16A34A]",
+  rejected: "border-[#FCA5A5] bg-[#FEF2F2] text-[#DC2626]",
+  other: "border-[#D1D5DB] bg-[#F9FAFB] text-[#6B7280]",
+};
+
 function StatusPill({ status }: { status: string }) {
-  const normalized = status.toLowerCase();
-  const colors =
-    normalized === "approved"
-      ? "border-[#86EFAC] bg-[#DCFCE7] text-[#16A34A]"
-      : normalized === "rejected"
-        ? "border-[#FCA5A5] bg-[#FEE2E2] text-[#DC2626]"
-        : normalized === "reviewed"
-          ? "border-[#93C5FD] bg-[#DBEAFE] text-[#2563EB]"
-          : "border-[#FDBA74] bg-[#FFEDD5] text-[#F97316]";
-  return <span className={`inline-flex rounded-full border px-2 py-1 text-xs font-semibold ${colors}`}>{status || "pending"}</span>;
+  return (
+    <span className={`inline-flex select-text rounded-xl border px-2 py-1 text-xs font-semibold ${PILL[statusTone(status)]}`}>{status}</span>
+  );
 }
 
-function EmptyState() {
+function todayInput() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function shortLabel(value: string) {
+  const [y, m, d] = value.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/** TA-020: pick a whole-day range between 2020-01-01 and today. */
+function DateRangeControl({ range, onChange }: { range: DateRange; onChange: (range: DateRange) => void }) {
+  const [open, setOpen] = useState(false);
+  const [start, setStart] = useState(range?.start ?? "");
+  const [end, setEnd] = useState(range?.end ?? "");
+  const max = todayInput();
+  const valid = Boolean(start && end && start <= end);
+
   return (
-    <div className="grid min-h-[420px] place-items-center text-center">
-      <div>
-        <Inbox className="mx-auto text-[#9CA3AF]" size={64} />
-        <p className="mt-4 text-lg text-[#6B7280]">{tr("No Applications Found")}</p>
-      </div>
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => {
+          setStart(range?.start ?? "");
+          setEnd(range?.end ?? "");
+          setOpen((current) => !current);
+        }}
+        className="inline-flex min-h-9 items-center gap-2 rounded-full border border-[#D1D5DB] bg-white px-4 text-sm text-[#8B5CF6]"
+      >
+        <Calendar size={16} />
+        {range ? `${shortLabel(range.start)} - ${shortLabel(range.end)}` : tr("Select Date Range")}
+      </button>
+      {open ? (
+        <div className="absolute right-0 z-30 mt-2 w-[280px] rounded-xl border border-black/10 bg-white p-3 shadow-xl">
+          <label className="block text-xs font-bold text-[#6B7280]" htmlFor="ta-range-start">
+            {tr("Start date")}
+          </label>
+          <input
+            id="ta-range-start"
+            type="date"
+            min="2020-01-01"
+            max={max}
+            value={start}
+            onChange={(e) => setStart(e.target.value)}
+            className="mt-1 h-10 w-full rounded-lg border border-[#D1D5DB] px-3 text-sm"
+          />
+          <label className="mt-3 block text-xs font-bold text-[#6B7280]" htmlFor="ta-range-end">
+            {tr("End date")}
+          </label>
+          <input
+            id="ta-range-end"
+            type="date"
+            min={start || "2020-01-01"}
+            max={max}
+            value={end}
+            onChange={(e) => setEnd(e.target.value)}
+            className="mt-1 h-10 w-full rounded-lg border border-[#D1D5DB] px-3 text-sm"
+          />
+          <div className="mt-3 flex justify-end gap-2">
+            <button type="button" onClick={() => setOpen(false)} className="rounded-lg px-3 py-2 text-sm font-semibold text-[#6B7280]">
+              {tr("Cancel")}
+            </button>
+            <button
+              type="button"
+              disabled={!valid}
+              onClick={() => {
+                onChange({ start, end });
+                setOpen(false);
+              }}
+              className="rounded-lg bg-[#8B5CF6] px-3 py-2 text-sm font-semibold text-white disabled:opacity-40"
+            >
+              {tr("Save")}
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function TeacherApplicationDetails({ application, onClose }: { application: TeacherApplicationRow; onClose: () => void }) {
+function ExportDialog({ onPick, onClose }: { onPick: (format: "xlsx" | "csv") => void; onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 px-4 py-8">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 px-4" role="dialog" aria-modal="true" aria-label={tr("Export Data")}>
+      <section className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+        <div className="flex items-center gap-3">
+          <span className="grid h-10 w-10 place-items-center rounded-lg bg-[#0386FF]/10 text-[#0386FF]">
+            <Download size={22} />
+          </span>
+          <h2 className="text-xl font-bold text-[#1F2937]">{tr("Export Data")}</h2>
+        </div>
+        <p className="mt-3 text-sm text-[#6B7280]">{tr("Choose your preferred export format")}</p>
+        <div className="mt-5 grid gap-3">
+          <button
+            type="button"
+            onClick={() => onPick("xlsx")}
+            className="flex items-center gap-3 rounded-xl border border-[#E5E7EB] p-4 text-left hover:border-[#10B981] hover:bg-[#F0FDF4]"
+          >
+            <FileSpreadsheet className="shrink-0 text-[#10B981]" size={26} />
+            <span>
+              <span className="block font-semibold text-[#111827]">Excel (.xlsx)</span>
+              <span className="block text-xs text-[#6B7280]">{tr("Best for data analysis and advanced formatting")}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onPick("csv")}
+            className="flex items-center gap-3 rounded-xl border border-[#E5E7EB] p-4 text-left hover:border-[#6366F1] hover:bg-[#EEF2FF]"
+          >
+            <FileText className="shrink-0 text-[#6366F1]" size={26} />
+            <span>
+              <span className="block font-semibold text-[#111827]">CSV (.csv)</span>
+              <span className="block text-xs text-[#6B7280]">{tr("Universal format compatible with all applications")}</span>
+            </span>
+          </button>
+        </div>
+        <div className="mt-5 flex justify-end">
+          <button type="button" onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-semibold text-[#6B7280] hover:bg-[#F3F4F6]">
+            {tr("Cancel")}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/** TA-060..TA-075: the details dialog, section for section. */
+function DetailsDialog({ app, onClose }: { app: TeacherApplicationRow; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-center bg-black/40 px-4 py-8"
+      role="dialog"
+      aria-modal="true"
+      aria-label={tr("Application Details")}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <section className="max-h-full w-full max-w-[700px] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
         <header className="flex items-center gap-4">
           <h2 className="min-w-0 flex-1 text-xl font-bold">{tr("Application Details")}</h2>
-          <button type="button" onClick={onClose} className="grid h-9 w-9 place-items-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]" aria-label={tr("Close details")}>
-            <X size={20} />
+          <button type="button" onClick={onClose} aria-label={tr("Close")} className="grid h-9 w-9 place-items-center rounded-full text-[#374151] hover:bg-[#F3F4F6]">
+            <X size={22} />
           </button>
         </header>
-        <div className="my-4 border-t border-[#E5E7EB]" />
-        <DetailSection title={tr("Personal Info")} />
-        <DetailRow label="Name" value={application.fullName} />
-        <DetailRow label="Email" value={application.email} />
-        <DetailRow label="Phone" value={application.phoneNumber} />
-        <DetailRow label="Location" value={application.currentLocation} />
-        <DetailRow label="Nationality" value={application.nationality} />
-        <DetailRow label="Gender" value={application.gender} />
-        <DetailRow label="Status" value={application.currentStatus} />
+        <div className="my-3 border-t border-[#E5E7EB]" />
+        <Section title="Personal Info" />
+        <Detail label="Name" value={app.fullName} />
+        <Detail label="Email" value={app.email} />
+        <Detail label="Phone" value={app.phoneNumber} />
+        <Detail label="Location" value={app.currentLocation} />
+        <Detail label="Nationality" value={app.nationality} />
+        <Detail label="Gender" value={app.gender} />
+        <Detail label="Status" value={app.currentStatus} />
 
-        <DetailSection title={tr("Teaching Program")} />
-        <DetailRow label="Programs" value={application.teachingPrograms.join(", ")} />
-        {application.englishSubjects.length > 0 ? <DetailRow label="English Subjects" value={application.englishSubjects.join(", ")} /> : null}
-        <DetailRow label="Languages" value={application.languages.join(", ")} />
+        <Section title="Teaching Program" spaced />
+        <Detail label="Programs" value={app.teachingPrograms.join(", ")} />
+        {app.englishSubjects && app.englishSubjects.length > 0 ? <Detail label="English Subjects" value={app.englishSubjects.join(", ")} /> : null}
+        <Detail label="Languages" value={app.languages.join(", ")} />
 
-        {application.teachingPrograms.some((program) => program.toLowerCase().includes("islamic")) ? (
+        {isIslamicStudiesProgram(app) ? (
           <>
-            <DetailSection title={tr("Islamic Studies")} />
-            <DetailRow label="Tajwid Level" value={application.tajwidLevel} />
-            <DetailRow label="Quran Memorization" value={application.quranMemorization} />
-            <DetailRow label="Arabic Proficiency" value={application.arabicProficiency} />
+            <Section title="Islamic Studies" spaced />
+            {app.tajwidLevel !== null ? <Detail label="Tajwid Level" value={app.tajwidLevel} /> : null}
+            {app.quranMemorization !== null ? <Detail label="Quran Memorization" value={app.quranMemorization} /> : null}
+            {app.arabicProficiency !== null ? <Detail label="Arabic Proficiency" value={app.arabicProficiency} /> : null}
           </>
         ) : null}
 
-        <DetailSection title={tr("Experience & Commitment")} />
-        <DetailRow label="Time Discipline" value={application.timeDiscipline} />
-        <DetailRow label="Schedule Balance" value={application.scheduleBalance} />
-        <DetailRow label="Electricity Access" value={application.electricityAccess} />
-        <DetailRow label="Teaching Comfort" value={application.teachingComfort} />
-        <DetailRow label="Start Date" value={application.availabilityStart} />
+        <Section title="Experience & Commitment" spaced />
+        <Detail label="Time Discipline" value={app.timeDiscipline} />
+        <Detail label="Schedule Balance" value={app.scheduleBalance} />
+        <Detail label="Electricity Access" value={app.electricityAccess} />
+        <Detail label="Teaching Comfort" value={app.teachingComfort} />
+        <Detail label="Start Date" value={app.availabilityStart} />
 
-        <DetailSection title={tr("Technical")} />
-        <DetailRow label="Device" value={application.teachingDevice} />
-        <DetailRow label="Internet" value={application.internetAccess} />
+        <Section title="Technical" spaced />
+        <Detail label="Device" value={app.teachingDevice} />
+        <Detail label="Internet" value={app.internetAccess} />
 
-        <DetailSection title={tr("Motivation")} />
-        <div className="rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-3 text-sm leading-6 text-[#111827]">
-          {application.interestReason || "-"}
-        </div>
+        <Section title="Motivation" spaced />
+        <div className="whitespace-pre-wrap rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-3 text-sm">{app.interestReason}</div>
 
         <footer className="mt-6 flex justify-end">
-          <button type="button" onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-semibold text-[#374151] hover:bg-[#F3F4F6]">
+          <button type="button" onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-semibold text-[#8B5CF6] hover:bg-[#F3F4F6]">
             {tr("Close")}
           </button>
         </footer>
@@ -531,125 +623,44 @@ function TeacherApplicationDetails({ application, onClose }: { application: Teac
   );
 }
 
-function DetailSection({ title }: { title: string }) {
-  return <h3 className="pb-3 pt-4 text-base font-bold text-[#8B5CF6]">{title}</h3>;
+function Section({ title, spaced = false }: { title: string; spaced?: boolean }) {
+  return <h3 className={`pb-3 text-base font-bold text-[#8B5CF6] ${spaced ? "pt-5" : "pt-1"}`}>{tr(title)}</h3>;
 }
 
-function DetailRow({ label, value }: { label: string; value: string }) {
+function Detail({ label, value }: { label: string; value: string }) {
   return (
     <div className="grid gap-1 pb-3 text-sm sm:grid-cols-[160px_1fr]">
-      <dt className="font-semibold text-[#6B7280]">{label}</dt>
-      <dd className="text-[#111827]">{value || "-"}</dd>
+      <div className="font-semibold text-[#6B7280]">{tr(label)}</div>
+      <div className="whitespace-pre-wrap break-words text-[#111827]">{value}</div>
     </div>
   );
 }
 
-function TeacherApplicantsAccessPrompt({ access }: { access: AccessState }) {
+function AccessPrompt({ access }: { access: Access }) {
   const checking = access === "checking";
+  const title = checking
+    ? tr("Checking admin access")
+    : access === "signedOut"
+      ? tr("Admin sign-in required")
+      : access === "notMoved"
+        ? tr("Teacher Applicants")
+        : tr("Access Restricted");
+  const body = checking
+    ? tr("Please wait while we verify your dashboard permissions.")
+    : access === "signedOut"
+      ? tr("Sign in with an administrator account before managing teacher applicants.")
+      : access === "notMoved"
+        ? tr("Open Teacher Applicants from the dashboard menu.")
+        : tr("Your signed-in account does not have administrator permissions for this module.");
   return (
-    <main className="grid min-h-screen place-items-center bg-[#F1F4F8] px-5 text-[#0F172A]">
-      <section className="w-full max-w-md rounded-[20px] border border-black/10 bg-white px-6 py-10 text-center shadow-sm">
-        <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[#E6EEF8] text-[#001E4E]">
-          <Lock size={24} />
+    <main className="grid min-h-screen place-items-center bg-[#F8FAFC] px-5 text-[#0F172A]">
+      <section className="w-full max-w-md rounded-2xl border border-black/10 bg-white px-6 py-10 text-center shadow-sm">
+        <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[#EDE9FE] text-[#8B5CF6]">
+          {checking ? <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#C4B5FD] border-t-[#8B5CF6]" /> : <Lock size={24} />}
         </div>
-        <h1 className="mt-4 text-xl font-bold">
-          {checking ? tr("Checking admin access") : access === "signedOut" ? tr("Admin sign-in required") : tr("Administrator access required")}
-        </h1>
-        <p className="mt-2 text-sm leading-6 text-[#64748B]">
-          {checking
-            ? tr("Please wait while we verify your dashboard permissions.")
-            : access === "signedOut"
-              ? tr("Sign in with an administrator account before managing teacher applicants.")
-              : tr("Your signed-in account does not have administrator permissions for this module.")}
-        </p>
-        {!checking ? (
-          <Link href="/teacher/login/" className="mt-5 inline-flex min-h-11 items-center justify-center rounded-xl bg-[#001E4E] px-5 text-sm font-semibold text-white">
-            {tr("Go to login")}
-          </Link>
-        ) : null}
+        <h1 className="mt-4 text-xl font-bold">{title}</h1>
+        <p className="mt-2 text-sm leading-6 text-[#64748B]">{body}</p>
       </section>
     </main>
   );
-}
-
-export async function loadTeacherApplications() {
-  const snap = await getDocs(query(collection(db, "teacher_applications"), orderBy("submitted_at", "desc"), limit(150)));
-  return snap.docs.map((docSnap) => normalizeTeacherApplication(docSnap.id, docSnap.data() as Record<string, unknown>));
-}
-
-function normalizeTeacherApplication(id: string, data: Record<string, unknown>): TeacherApplicationRow {
-  const firstName = stringValue(data.first_name ?? data.firstName);
-  const lastName = stringValue(data.last_name ?? data.lastName);
-  const fullName = [firstName, lastName].filter(Boolean).join(" ") || stringValue(data.email) || "Applicant";
-  return {
-    id,
-    firstName,
-    lastName,
-    fullName,
-    email: stringValue(data.email),
-    phoneNumber: stringValue(data.phone_number ?? data.phoneNumber),
-    currentLocation: stringValue(data.current_location ?? data.currentLocation),
-    gender: stringValue(data.gender),
-    nationality: stringValue(data.nationality),
-    currentStatus: stringValue(data.current_status ?? data.currentStatus),
-    teachingPrograms: stringArray(data.teaching_programs ?? data.teachingPrograms),
-    englishSubjects: stringArray(data.english_subjects ?? data.englishSubjects),
-    languages: stringArray(data.languages),
-    timeDiscipline: stringValue(data.time_discipline ?? data.timeDiscipline),
-    scheduleBalance: stringValue(data.schedule_balance ?? data.scheduleBalance),
-    tajwidLevel: stringValue(data.tajwid_level ?? data.tajwidLevel),
-    quranMemorization: stringValue(data.quran_memorization ?? data.quranMemorization),
-    arabicProficiency: stringValue(data.arabic_proficiency ?? data.arabicProficiency),
-    interestReason: stringValue(data.interest_reason ?? data.interestReason),
-    electricityAccess: stringValue(data.electricity_access ?? data.electricityAccess),
-    teachingComfort: stringValue(data.teaching_comfort ?? data.teachingComfort),
-    availabilityStart: stringValue(data.availability_start ?? data.availabilityStart),
-    teachingDevice: stringValue(data.teaching_device ?? data.teachingDevice),
-    internetAccess: stringValue(data.internet_access ?? data.internetAccess),
-    status: stringValue(data.status) || "pending",
-    submittedAt: dateValue(data.submitted_at ?? data.submittedAt),
-  };
-}
-
-function stringArray(value: unknown) {
-  return Array.isArray(value) ? value.map((item) => stringValue(item)).filter(Boolean) : [];
-}
-
-function stringValue(value: unknown) {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-function dateValue(value: unknown) {
-  if (value instanceof Timestamp) return value.toDate();
-  if (typeof value === "string") return new Date(value);
-  return null;
-}
-
-function formatDate(value: Date | null) {
-  if (!value) return "-";
-  return value.toLocaleDateString(dateLocale(), { month: "short", day: "numeric", year: "numeric" });
-}
-
-function formatDateTime(value: Date | null) {
-  if (!value) return "";
-  return value.toISOString().replace("T", " ").slice(0, 19);
-}
-
-function shortDateLabel(value: string) {
-  if (!value) return "";
-  return new Date(`${value}T00:00:00`).toLocaleDateString(dateLocale(), { month: "short", day: "numeric" });
-}
-
-function startOfDay(value: string) {
-  return new Date(`${value}T00:00:00`);
-}
-
-function endOfDay(value: string) {
-  return new Date(`${value}T23:59:59.999`);
-}
-
-function initialsFor(user: User | null) {
-  const source = user?.displayName || user?.email || "Admin";
-  const parts = source.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
-  return parts.slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "AD";
 }
