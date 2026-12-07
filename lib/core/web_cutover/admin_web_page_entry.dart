@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../services/user_role_service.dart';
 import 'admin_web_cutover.dart';
 import 'admin_web_page_frame.dart';
+import 'admin_web_screens.dart';
 
 /// A dashboard item that has a Next.js twin. On the web, an admin named by the
 /// item's switch (see [AdminWebCutover]) gets the Next.js page in a frame in
@@ -19,11 +20,16 @@ class AdminWebPageEntry extends StatefulWidget {
 
   final WidgetBuilder flutterScreen;
 
+  /// Flutter screens the Next.js page may ask to open full screen, by name
+  /// (see [AdminWebScreens]), for buttons whose Flutter screen pushed them.
+  final Map<String, AdminWebScreenBuilder> webScreens;
+
   const AdminWebPageEntry({
     super.key,
     required this.cutoverDocId,
     required this.webPath,
     required this.flutterScreen,
+    this.webScreens = const {},
   });
 
   @override
@@ -62,7 +68,10 @@ class _AdminWebPageEntryState extends State<AdminWebPageEntry> {
           return const Center(child: CircularProgressIndicator());
         }
         return snapshot.data == true
-            ? AdminWebPageFrame(path: widget.webPath)
+            ? AdminWebPageFrame(
+                path: widget.webPath,
+                screens: widget.webScreens,
+              )
             : widget.flutterScreen(context);
       },
     );

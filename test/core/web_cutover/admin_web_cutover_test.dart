@@ -1,4 +1,5 @@
 import 'package:alluwalacademyadmin/core/web_cutover/admin_web_cutover.dart';
+import 'package:alluwalacademyadmin/core/web_cutover/admin_web_screens.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -113,5 +114,81 @@ void main() {
     for (final id in ids) {
       expect(await AdminWebCutover.shouldUseWebPage(id, 'a1'), isFalse);
     }
+  });
+
+  test('Quiz Review, Bayanah and Settings each have their own switch', () async {
+    expect(AdminWebCutover.quizReview, 'admin_quiz_review_web_cutover');
+    expect(AdminWebCutover.bayanah, 'admin_bayanah_web_cutover');
+    expect(AdminWebCutover.settings, 'admin_settings_web_cutover');
+    AdminWebCutover.reset();
+    for (final id in [
+      AdminWebCutover.quizReview,
+      AdminWebCutover.bayanah,
+      AdminWebCutover.settings,
+    ]) {
+      expect(await AdminWebCutover.shouldUseWebPage(id, 'a1'), isFalse);
+    }
+  });
+
+  group('AdminWebScreens.parse (page → frame requests)', () {
+    const frame = 'admin-web-page-frame-1';
+
+    test('an open request for this frame carries its screen and params', () {
+      final message = AdminWebScreens.parse({
+        'source': 'alluwal-admin-page',
+        'frame': frame,
+        'type': 'open',
+        'screen': 'bayanahEvent',
+        'params': {'eventId': 'e1', 'n': 2, 'skip': null},
+      }, frame);
+      expect(message, isNotNull);
+      expect(message!.type, 'open');
+      expect(message.screen, 'bayanahEvent');
+      expect(message.params, {'eventId': 'e1', 'n': '2'});
+    });
+
+    test('close needs no screen', () {
+      final message = AdminWebScreens.parse(
+          {'source': 'alluwal-admin-page', 'frame': frame, 'type': 'close'},
+          frame);
+      expect(message?.type, 'close');
+      expect(message?.params, isEmpty);
+    });
+
+    test('anything else is ignored', () {
+      expect(AdminWebScreens.parse(null, frame), isNull);
+      expect(AdminWebScreens.parse('open', frame), isNull);
+      // Another frame's request.
+      expect(
+          AdminWebScreens.parse({
+            'source': 'alluwal-admin-page',
+            'frame': 'other',
+            'type': 'open',
+            'screen': 'x'
+          }, frame),
+          isNull);
+      // Another bridge's message.
+      expect(
+          AdminWebScreens.parse({
+            'source': 'alluwal-admin-forms',
+            'frame': frame,
+            'type': 'close'
+          }, frame),
+          isNull);
+      // Unknown type, or open without a screen.
+      expect(
+          AdminWebScreens.parse({
+            'source': 'alluwal-admin-page',
+            'frame': frame,
+            'type': 'navigate',
+            'screen': 'x'
+          }, frame),
+          isNull);
+      expect(
+          AdminWebScreens.parse(
+              {'source': 'alluwal-admin-page', 'frame': frame, 'type': 'open'},
+              frame),
+          isNull);
+    });
   });
 }

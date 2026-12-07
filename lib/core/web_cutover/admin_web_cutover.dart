@@ -60,6 +60,15 @@ class AdminWebCutover {
   /// Chat (dashboard case 5).
   static const String chat = 'admin_chat_web_cutover';
 
+  /// Quiz Review (dashboard case 35).
+  static const String quizReview = 'admin_quiz_review_web_cutover';
+
+  /// Bayanah Live (dashboard case 38).
+  static const String bayanah = 'admin_bayanah_web_cutover';
+
+  /// Settings (dashboard case 18).
+  static const String settings = 'admin_settings_web_cutover';
+
   static final Map<String, bool> _cache = {};
 
   /// Whether [adminId] gets the Next.js page behind [docId] on this device.

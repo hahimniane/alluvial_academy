@@ -2222,4 +2222,34 @@ export const FR: Record<string, string> = {
   "No end date": "Pas de date de fin",
   "Remove end date": "Retirer la date de fin",
   "Send as a phone notification too": "Envoyer aussi en notification sur téléphone",
+
+
+  // --- Admin Quiz Review (app_fr.arb quizReview*) ---
+  "AI Quiz Question Review|admin": "Révision des questions de quiz IA",
+  "{count} pending": "{count} en attente",
+  "Send student batch|admin": "Envoyer le lot élèves",
+  "Bayannah Competition": "Concours Bayannah",
+  "{status} by {name} ({role})": "{status} par {name} ({role})",
+  "For example: duplicate, inaccurate, or unclear|admin": "Par exemple : doublon, erreur ou manque de clarté",
+  "Please provide a reason before rejecting.|admin": "Veuillez donner un motif avant de rejeter.",
+  "Save reviewers": "Enregistrer les réviseurs",
+  "Action failed: {error}": "Échec de l'action : {error}",
+  "The approved-question batch was sent to students.": "Le lot de questions approuvées a été envoyé aux élèves.",
+  "Generating new questions… they will appear here in a minute.": "Génération de nouvelles questions… elles apparaîtront ici dans une minute.",
+  "Review teachers saved and notified about the pending batch.": "Les enseignants réviseurs ont été enregistrés et avertis du lot en attente.",
+  "Correct answer": "Bonne réponse",
+
+  // --- Admin Settings (app_fr.arb, verbatim) ---
+  "Admin Settings": "Paramètres d' administration",
+  "Configure Application Settings": "Configuration des paramètres d'application",
+  "Notification Email": "Notification Email",
+  "This Email Will Receive Notifications For": "Ce courriel recevra des notifications Pour",
+  "No-Show Alert Recipients": "Destinataires des alertes d'absence",
+  "Notify all administrators": "Notifier tous les administrateurs",
+  "Turn off to choose which administrators receive no-show alerts.": "Désactivez pour choisir quels administrateurs reçoivent les alertes d'absence.",
+  "No administrators found": "Aucun administrateur trouvé",
+  "No administrators selected — all administrators will still be notified until you select at least one.": "Aucun administrateur sélectionné — tous les administrateurs seront notifiés tant que vous n'en sélectionnez pas au moins un.",
+  "Error Loading Settings E": "Erreur lors du chargement des paramètres E",
+  "Settings Saved Successfully": "Paramètres sauvegardés avec succès",
+  "Error Saving Settings E": "Erreur lors de l'enregistrement des paramètres E",
 };
