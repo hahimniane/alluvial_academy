@@ -1,7 +1,7 @@
 "use client";
 
-import { TimesheetsAdmin } from "@/components/TimesheetsAdmin";
+import { TimesheetReviewAdmin } from "@/components/admin-embed/timesheets/TimesheetReviewAdmin";
 
 export default function TimesheetsPage() {
-  return <TimesheetsAdmin />;
+  return <TimesheetReviewAdmin />;
 }

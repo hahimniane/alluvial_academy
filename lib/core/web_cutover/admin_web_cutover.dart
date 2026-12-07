@@ -38,6 +38,9 @@ class AdminWebCutover {
   /// Send Notification (dashboard case 15).
   static const String sendNotification = 'admin_send_notification_web_cutover';
 
+  /// Timesheet Review (dashboard case 7).
+  static const String timesheetReview = 'admin_timesheet_review_web_cutover';
+
   static final Map<String, bool> _cache = {};
 
   /// Whether [adminId] gets the Next.js page behind [docId] on this device.

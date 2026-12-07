@@ -319,7 +319,11 @@ class _DashboardPageState extends State<DashboardPage> {
       case 6:
         return const TimeClockScreen();
       case 7:
-        return const AdminTimesheetReview();
+        return AdminWebPageEntry(
+          cutoverDocId: AdminWebCutover.timesheetReview,
+          webPath: '/admin/timesheets/',
+          flutterScreen: (_) => const AdminTimesheetReview(),
+        );
       case 8:
         return const FormScreen();
       case 9:

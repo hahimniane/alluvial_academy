@@ -25,6 +25,7 @@ test("each screen has its own switch, matching the Dart ids", () => {
     "admin_no_show_alerts_web_cutover",
     "admin_public_site_cms_web_cutover",
     "admin_send_notification_web_cutover",
+    "admin_timesheet_review_web_cutover",
   ]);
 });
 
