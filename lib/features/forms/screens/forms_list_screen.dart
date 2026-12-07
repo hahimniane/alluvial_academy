@@ -9,6 +9,8 @@ import '../models/question_condition.dart';
 import '../widgets/form_share_link_dialog.dart';
 import 'package:alluwalacademyadmin/l10n/app_localizations.dart';
 
+export 'admin_forms_builder_entry.dart';
+
 /// Forms List Screen - Google Forms style list view
 /// Allows viewing, editing, duplicating, and deleting forms
 class FormsListScreen extends StatefulWidget {

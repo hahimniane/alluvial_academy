@@ -1,387 +1,407 @@
 "use client";
 
-import Link from "next/link";
-import { onAuthStateChanged, type User } from "firebase/auth";
-import { collection, getDocs, Timestamp } from "firebase/firestore";
-import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ClipboardList, FileQuestion, FileText, HelpCircle, Lock, Menu, MoreVertical, Plus, Search } from "lucide-react";
-import { AdminDashboardShell } from "@/components/AdminDashboardShell";
+import { onAuthStateChanged } from "firebase/auth";
+import { doc, getDoc } from "firebase/firestore";
+import { Copy, FileText, HelpCircle, Layers, Link2, Lock, MoreVertical, Pause, Pencil, Play, Plus, Search, SearchX, Trash2, Users } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { auth, db } from "@/lib/firebase";
+import { dateLocale, tr } from "@/lib/i18n";
 import { isCurrentUserAdmin } from "@/lib/userRoles";
+import {
+  BUILDER_CUTOVER_DOC,
+  builderCutoverAllows,
+  describeAudience,
+  visibleTemplates,
+  type SortBy,
+  type StatusFilter,
+  type TemplateRow,
+} from "@/lib/adminFormBuilder";
+import { deleteTemplate, duplicateTemplate, setTemplateActive, watchTemplates } from "@/lib/adminFormBuilderData";
+import { AudienceDialog, ShareLinkDialog } from "@/components/admin-form-builder/ListDialogs";
+import { TemplateEditorDialog } from "@/components/admin-form-builder/TemplateEditor";
+import { FormBuilderEditor } from "@/components/admin-form-builder/FormBuilderEditor";
+import { ConfirmDialog, Spinner, ToastView, type Toast } from "@/components/admin-form-builder/ui";
 
-type AccessState = "checking" | "signedOut" | "allowed" | "denied";
-type StatusFilter = "all" | "active" | "inactive";
-type SortMode = "newest" | "oldest" | "name";
+type Access = "checking" | "signedOut" | "denied" | "notMoved" | "allowed";
+type Data = Record<string, unknown>;
+type Open = { kind: "edit" | "audience" | "share" | "delete"; row: TemplateRow } | null;
 
-type FormTemplateRecord = {
-  id: string;
-  name: string;
-  description: string;
-  fieldsCount: number;
-  isActive: boolean;
-  version: number;
-  createdAt: Date | null;
-  updatedAt: Date | null;
-};
+/** Tells the Flutter page around the frame to do something only it can (open the builder full screen, close it). */
+function postToFlutter(frame: string | null, message: Data): boolean {
+  if (!frame || !window.parent || window.parent === window) return false;
+  window.parent.postMessage({ source: "alluwal-admin-forms", frame, ...message }, window.location.origin);
+  return true;
+}
 
-const statusOptions: { value: StatusFilter; label: string }[] = [
-  { value: "all", label: "All Forms" },
-  { value: "active", label: "Active" },
-  { value: "inactive", label: "Inactive" },
-];
-
-const sortOptions: { value: SortMode; label: string }[] = [
-  { value: "newest", label: "Newest First" },
-  { value: "oldest", label: "Oldest First" },
-  { value: "name", label: "Name A-Z" },
-];
-
+/**
+ * Admin → Form Builder (Forms list, its dialogs, and Create Form). Renders only
+ * inside the Flutter web app (same-origin iframe, `?embed=1`), and only for
+ * admins that settings/admin_forms_builder_web_cutover moves here; a direct
+ * visit goes to the Flutter app. `view=create` is the builder, opened by
+ * Flutter as its own full-screen route. Feature IDs: docs/migrations/admin-forms.
+ */
 export function FormBuilderAdmin() {
-  const [access, setAccess] = useState<AccessState>("checking");
-  const [user, setUser] = useState<User | null>(null);
-  const [templates, setTemplates] = useState<FormTemplateRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [sortMode, setSortMode] = useState<SortMode>("newest");
-  const [message, setMessage] = useState("");
+  const [embedded, setEmbedded] = useState(false);
+  const [access, setAccess] = useState<Access>("checking");
+  const [params, setParams] = useState<{ view: "list" | "create"; frame: string | null }>({ view: "list", frame: null });
+  const [creating, setCreating] = useState(false);
+  const [toast, setToast] = useState<Toast>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const search = new URLSearchParams(window.location.search);
+    const inFlutterFrame = window.self !== window.top || search.has("embed");
+    if (!inFlutterFrame) {
+      window.location.replace("/app/");
+      return;
+    }
+    setEmbedded(true);
+    setParams({ view: search.get("view") === "create" ? "create" : "list", frame: search.get("frame") });
+  }, []);
 
   useEffect(() => {
     let mounted = true;
-    return onAuthStateChanged(auth, async (nextUser) => {
+    const stop = onAuthStateChanged(auth, async (nextUser) => {
       if (!mounted) return;
-      setUser(nextUser);
-      setMessage("");
       if (!nextUser) {
         setAccess("signedOut");
-        setLoading(false);
         return;
       }
-
       setAccess("checking");
-      setLoading(true);
       try {
-        const allowed = await isCurrentUserAdmin(nextUser);
-        if (!mounted) return;
-        if (!allowed) {
-          setAccess("denied");
-          setLoading(false);
+        if (!(await isCurrentUserAdmin(nextUser))) {
+          if (mounted) setAccess("denied");
           return;
         }
-        setAccess("allowed");
-        setTemplates(await loadFormTemplates());
-      } catch (error) {
-        if (mounted) setMessage(error instanceof Error ? error.message : "Could not load form templates.");
-      } finally {
-        if (mounted) setLoading(false);
+        const snap = await getDoc(doc(db, BUILDER_CUTOVER_DOC.collection, BUILDER_CUTOVER_DOC.id));
+        if (mounted) setAccess(builderCutoverAllows(snap.exists() ? snap.data() : null, nextUser.uid) ? "allowed" : "notMoved");
+      } catch {
+        if (mounted) setAccess("denied");
       }
     });
+    return () => {
+      mounted = false;
+      stop();
+    };
   }, []);
 
-  const visibleTemplates = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    const filtered = templates.filter((template) => {
-      if (term && !template.name.toLowerCase().includes(term)) return false;
-      if (statusFilter === "active" && !template.isActive) return false;
-      if (statusFilter === "inactive" && template.isActive) return false;
-      return true;
-    });
+  function showToast(next: Toast) {
+    setToast(next);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 4000);
+  }
 
-    const dedupedByName = new Map<string, FormTemplateRecord>();
-    filtered.forEach((template) => {
-      const key = template.name.trim().toLowerCase().replace(/\s+/g, " ") || template.id;
-      const existing = dedupedByName.get(key);
-      if (!existing || shouldPreferTemplate(template, existing)) {
-        dedupedByName.set(key, template);
-      }
-    });
+  if (!embedded) return null;
+  if (access !== "allowed") return <AccessPrompt access={access} />;
 
-    return Array.from(dedupedByName.values()).sort((a, b) => {
-      if (sortMode === "name") return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
-      const aTime = a.createdAt?.getTime() ?? 0;
-      const bTime = b.createdAt?.getTime() ?? 0;
-      return sortMode === "newest" ? bTime - aTime : aTime - bTime;
-    });
-  }, [search, sortMode, statusFilter, templates]);
-
-  if (access !== "allowed") {
-    return <FormBuilderAccessPrompt access={access} />;
+  if (params.view === "create" || creating) {
+    const done = (message: string | null) => {
+      if (postToFlutter(params.frame, { type: "close", ...(message ? { toast: message } : {}) })) return;
+      // Outside a Flutter route (no frame to close): back to the list here.
+      setCreating(false);
+      if (message) showToast({ text: message, tone: "ok" });
+    };
+    return <FormBuilderEditor onLeave={() => done(null)} onSaved={(message) => done(message)} />;
   }
 
   return (
-    <AdminDashboardShell activeLabel="Form Builder" breadcrumb="Forms / Form Builder">
-      <main className="min-h-[calc(100vh-56px)] bg-[#F0EBF8] text-[#1F2937]">
-        <header className="lg:hidden">
-          <div className="grid min-h-14 grid-cols-[48px_1fr_48px] items-center bg-white px-3">
-            <button type="button" aria-label="Menu" className="grid h-11 w-11 place-items-center rounded-xl">
-              <Menu size={20} />
-            </button>
-            <div className="min-w-0 text-center">
-              <div className="truncate text-sm font-black">Alluwal Education Hub</div>
-            </div>
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-[#009688] text-[11px] font-black text-white">
-              {initialsFor(user)}
-            </span>
-          </div>
-        </header>
+    <>
+      <FormsList
+        onCreate={() => {
+          if (!postToFlutter(params.frame, { type: "openCreateForm" })) setCreating(true);
+        }}
+        onToast={showToast}
+      />
+      <ToastView toast={toast} />
+    </>
+  );
+}
 
-        <section className="bg-white px-6 py-6 shadow-[0_2px_4px_rgba(0,0,0,0.05)] max-[700px]:px-6 max-[700px]:py-6">
-          <div className="flex items-center gap-4 max-[700px]:items-center">
-            <div className="grid h-[52px] w-[52px] shrink-0 place-items-center rounded-xl bg-[#673AB7]/10 text-[#673AB7] max-[700px]:h-[52px] max-[700px]:w-[52px]">
-              <FileText size={28} />
-            </div>
-            <div className="min-w-0 flex-1">
-              <h1 className="text-2xl font-semibold leading-tight text-[#1F2937] max-[700px]:max-w-[108px] max-[700px]:text-[24px]">
-                Form Templates
-              </h1>
-              <p className="mt-1 text-sm text-[#6B7280] max-[700px]:max-w-[132px] max-[700px]:leading-5">
-                Create And Manage Your Form Templates
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setMessage("Form creation stays in the Flutter app until the editor is migrated.")}
-              className="inline-flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-lg bg-[#673AB7] px-5 text-sm font-medium text-white shadow-sm max-[700px]:min-w-[152px] max-[700px]:px-4 max-[700px]:text-base max-[700px]:font-semibold"
-            >
-              <Plus size={20} />
-              Create Form
-            </button>
-          </div>
+function FormsList({ onCreate, onToast }: { onCreate: () => void; onToast: (toast: Toast) => void }) {
+  const [rows, setRows] = useState<TemplateRow[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<StatusFilter>("all");
+  const [sortBy, setSortBy] = useState<SortBy>("newest");
+  const [open, setOpen] = useState<Open>(null);
 
-          <button type="button" className="mt-5 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-[#673AB7] bg-[#673AB7] text-[13px] font-semibold text-white">
-            <ClipboardList size={16} />
-            Form Templates
+  useEffect(
+    () =>
+      watchTemplates(
+        (next) => {
+          setRows(next);
+          setLoadError(false);
+        },
+        () => setLoadError(true),
+      ),
+    [],
+  );
+
+  const visible = useMemo(() => (rows ? visibleTemplates(rows, { search, status, sortBy }) : []), [rows, search, status, sortBy]);
+
+  async function run(action: () => Promise<void>, ok: string, failed: string) {
+    try {
+      await action();
+      onToast({ text: ok, tone: "info" });
+    } catch {
+      onToast({ text: failed, tone: "error" });
+    }
+  }
+
+  function act(action: string, row: TemplateRow) {
+    switch (action) {
+      case "edit":
+      case "audience":
+      case "share":
+      case "delete":
+        setOpen({ kind: action, row });
+        return;
+      case "duplicate":
+        void run(() => duplicateTemplate(row), tr("Template duplicated"), tr("Could not duplicate the template. Check your connection and try again."));
+        return;
+      case "activate":
+      case "deactivate":
+        void run(
+          () => setTemplateActive(row.id, action === "activate"),
+          action === "activate" ? tr("Template activated") : tr("Template deactivated"),
+          tr("Could not save the change. Check your connection and try again."),
+        );
+        return;
+    }
+  }
+
+  return (
+    <main className="flex min-h-screen flex-col bg-[#F0EBF8] text-[#1F2937]">
+      <header className="bg-white p-6 shadow-[0_2px_4px_rgba(0,0,0,0.05)]">
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="grid h-[52px] w-[52px] shrink-0 place-items-center rounded-xl bg-[#673AB7]/10 text-[#673AB7]">
+            <FileText size={28} />
+          </div>
+          <div className="min-w-[200px] flex-1">
+            <h1 className="text-2xl font-semibold text-[#1F2937]">{tr("Form Templates")}</h1>
+            <p className="text-sm text-[#4B5563]">{tr("Create and manage your form templates")}</p>
+          </div>
+          <button type="button" onClick={onCreate} className="inline-flex items-center gap-2 rounded-lg bg-[#673AB7] px-5 py-3.5 text-sm font-medium text-white hover:opacity-95">
+            <Plus size={20} />
+            {tr("Create Form")}
           </button>
+        </div>
+        <div className="mt-5 flex items-center justify-center gap-2 rounded-lg border border-[#673AB7] bg-[#673AB7] px-4 py-2.5 text-[13px] font-semibold text-white">
+          <Layers size={16} />
+          {tr("Form Templates")}
+        </div>
+        <div className="mt-4 flex flex-wrap gap-3">
+          <label className="relative min-w-[200px] flex-[2]">
+            <Search size={20} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={tr("Search forms")}
+              aria-label={tr("Search forms")}
+              className="w-full rounded-lg border border-[#D1D5DB] bg-[#F9FAFB] py-3.5 pl-11 pr-4 text-sm outline-none focus:border-[#673AB7]"
+            />
+          </label>
+          <select aria-label={tr("Status")} value={status} onChange={(e) => setStatus(e.target.value as StatusFilter)} className="rounded-lg border border-[#D1D5DB] bg-[#F9FAFB] px-3 text-sm">
+            <option value="all">{tr("All Forms")}</option>
+            <option value="active">{tr("Active")}</option>
+            <option value="inactive">{tr("Inactive")}</option>
+          </select>
+          <select aria-label={tr("Sort")} value={sortBy} onChange={(e) => setSortBy(e.target.value as SortBy)} className="rounded-lg border border-[#D1D5DB] bg-[#F9FAFB] px-3 text-sm">
+            <option value="newest">{tr("Newest first")}</option>
+            <option value="oldest">{tr("Oldest first")}</option>
+            <option value="name">{tr("Name A-Z")}</option>
+          </select>
+        </div>
+      </header>
 
-          <div className="mt-4 grid grid-cols-[minmax(0,1fr)_120px_146px] gap-3 max-[700px]:grid-cols-[52px_120px_146px]">
-            <label className="relative block">
-              <span className="sr-only">Search forms</span>
-              <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9CA3AF]" size={22} />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search Forms"
-                aria-label="Search forms"
-                className="h-12 w-full rounded-lg border border-[#D1D5DB] bg-[#F9FAFB] pl-11 pr-3 text-base outline-none placeholder:text-[#9CA3AF] focus:border-[#673AB7] max-[700px]:px-0 max-[700px]:text-transparent max-[700px]:placeholder:text-transparent"
-              />
-            </label>
-            <FilterSelect value={statusFilter} onChange={(value) => setStatusFilter(value as StatusFilter)} options={statusOptions} label="Status filter" />
-            <FilterSelect value={sortMode} onChange={(value) => setSortMode(value as SortMode)} options={sortOptions} label="Sort forms" />
+      <section className="flex-1 p-6">
+        {rows === null && !loadError ? (
+          <div className="grid h-64 place-items-center">
+            <Spinner size={32} />
           </div>
-          {message ? <p className="mt-3 rounded-lg bg-[#F3E8FF] px-3 py-2 text-sm font-semibold text-[#673AB7]">{message}</p> : null}
-        </section>
-
-        <section className="min-h-[calc(100vh-276px)] max-[700px]:min-h-[451px]">
-          {loading ? (
-            <div className="grid min-h-[420px] place-items-center">
-              <div className="h-9 w-9 animate-spin rounded-full border-4 border-[#D8CFF0] border-t-[#673AB7]" />
-            </div>
-          ) : templates.length === 0 ? (
-            <EmptyFormsState onCreate={() => setMessage("Form creation stays in the Flutter app until the editor is migrated.")} />
-          ) : visibleTemplates.length === 0 ? (
-            <NoResultsState />
-          ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,300px))] gap-4 p-6 max-[700px]:grid-cols-1">
-              {visibleTemplates.map((template) => (
-                <TemplateCard key={template.id} template={template} onAction={setMessage} />
-              ))}
-            </div>
-          )}
-        </section>
-      </main>
-    </AdminDashboardShell>
-  );
-}
-
-function FilterSelect({
-  value,
-  onChange,
-  options,
-  label,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  options: { value: string; label: string }[];
-  label: string;
-}) {
-  return (
-    <label className="relative block">
-      <span className="sr-only">{label}</span>
-      <select
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        aria-label={label}
-        className="h-12 w-full appearance-none rounded-lg border border-[#D1D5DB] bg-[#F9FAFB] px-3 pr-8 text-base text-[#374151] outline-none focus:border-[#673AB7]"
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#6B7280]" size={16} />
-    </label>
-  );
-}
-
-function TemplateCard({ template, onAction }: { template: FormTemplateRecord; onAction: (message: string) => void }) {
-  return (
-    <article className="min-h-[280px] overflow-hidden rounded-lg border border-[#E5E7EB] bg-white shadow-[0_2px_8px_rgba(0,0,0,0.05)]">
-      <div className="relative grid h-20 place-items-center bg-[#10B981]/15 text-[#10B981]">
-        <span className={`absolute left-2 top-2 rounded-full px-2 py-1 text-[10px] font-medium text-white ${template.isActive ? "bg-green-500" : "bg-gray-500"}`}>
-          {template.isActive ? "Active" : "Inactive"}
-        </span>
-        <FileText size={40} />
-        <button
-          type="button"
-          aria-label={`Open actions for ${template.name}`}
-          onClick={() => onAction("Template editing stays in Flutter until the editor is migrated.")}
-          className="absolute right-1 top-1 grid h-9 w-9 place-items-center rounded-full text-[#6B7280] hover:bg-white/60"
-        >
-          <MoreVertical size={20} />
-        </button>
-      </div>
-      <div className="flex min-h-[200px] flex-col p-4">
-        <h2 className="line-clamp-2 text-base font-semibold text-[#1F2937]">{template.name || "Untitled Template"}</h2>
-        {template.description ? <p className="mt-1 line-clamp-2 text-xs text-[#6B7280]">{template.description}</p> : null}
-        <div className="mt-auto flex items-center gap-1 text-xs text-[#6B7280]">
-          <HelpCircle size={14} />
-          <span>
-            {template.fieldsCount} field{template.fieldsCount === 1 ? "" : "s"}
-          </span>
-          <span className="ml-auto text-[11px] text-[#9CA3AF]">{formatShortDate(template.createdAt)}</span>
-        </div>
-      </div>
-    </article>
-  );
-}
-
-function EmptyFormsState({ onCreate }: { onCreate: () => void }) {
-  return (
-    <div className="grid min-h-[620px] place-items-center px-6 text-center max-[700px]:min-h-[451px]">
-      <div>
-        <FileText className="mx-auto text-[#D1D5DB]" size={80} strokeWidth={1.8} />
-        <h2 className="mt-4 text-xl font-semibold text-[#737373]">No Forms Yet</h2>
-        <p className="mt-2 text-sm text-[#9CA3AF]">Create Your First Form To Get</p>
-        <button type="button" onClick={onCreate} className="mt-6 inline-flex min-h-10 items-center justify-center gap-2 rounded-full bg-[#673AB7] px-6 text-sm font-medium text-white">
-          <Plus size={18} />
-          Create Form
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function NoResultsState() {
-  return (
-    <div className="grid min-h-[620px] place-items-center px-6 text-center max-[700px]:min-h-[451px]">
-      <div>
-        <FileQuestion className="mx-auto text-[#D1D5DB]" size={64} strokeWidth={1.8} />
-        <h2 className="mt-4 text-lg font-semibold text-[#737373]">No Forms Found</h2>
-        <p className="mt-2 text-sm text-[#9CA3AF]">Try adjusting your search or filters</p>
-      </div>
-    </div>
-  );
-}
-
-function FormBuilderAccessPrompt({ access }: { access: AccessState }) {
-  const checking = access === "checking";
-  return (
-    <main className="grid min-h-screen place-items-center bg-[#F1F4F8] px-5 text-[#0F172A]">
-      <section className="w-full max-w-md rounded-[20px] border border-black/10 bg-white px-6 py-10 text-center shadow-sm">
-        <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[#F3E8FF] text-[#673AB7]">
-          <Lock size={24} />
-        </div>
-        <h1 className="mt-4 text-xl font-bold">
-          {checking ? "Checking admin access" : access === "signedOut" ? "Admin sign-in required" : "Administrator access required"}
-        </h1>
-        <p className="mt-2 text-sm leading-6 text-[#64748B]">
-          {checking
-            ? "Please wait while we verify your dashboard permissions."
-            : access === "signedOut"
-              ? "Sign in with an administrator account before managing forms."
-              : "Your signed-in account does not have administrator permissions for this module."}
-        </p>
-        {!checking ? (
-          <Link href="/login/" className="mt-5 inline-flex min-h-11 items-center justify-center rounded-xl bg-[#001E4E] px-5 text-sm font-semibold text-white">
-            Go to login
-          </Link>
-        ) : null}
+        ) : loadError && rows === null ? (
+          <Empty icon={<SearchX size={64} />} title={tr("Could not load the forms")} body={tr("Check your connection and try again.")} />
+        ) : rows && rows.length === 0 ? (
+          <div className="grid place-items-center py-24 text-center">
+            <FileText size={80} className="text-[#D1D5DB]" />
+            <h2 className="mt-4 text-xl font-semibold text-[#4B5563]">{tr("No forms yet")}</h2>
+            <p className="mt-2 text-sm text-[#6B7280]">{tr("Create your first form to get started.")}</p>
+            <button type="button" onClick={onCreate} className="mt-6 inline-flex items-center gap-2 rounded-md bg-[#673AB7] px-6 py-3.5 text-sm font-medium text-white">
+              <Plus size={20} />
+              {tr("Create Form")}
+            </button>
+          </div>
+        ) : visible.length === 0 ? (
+          <Empty icon={<SearchX size={64} />} title={tr("No forms found")} body={tr("Try adjusting your search or filters")} />
+        ) : (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
+            {visible.map((row) => (
+              <TemplateCard key={row.id} row={row} onAction={(action) => act(action, row)} />
+            ))}
+          </div>
+        )}
       </section>
+
+      {open?.kind === "edit" ? <TemplateEditorDialog row={open.row} onClose={() => setOpen(null)} onToast={onToast} /> : null}
+      {open?.kind === "audience" ? (
+        <AudienceDialog
+          row={open.row}
+          onClose={() => setOpen(null)}
+          onSaved={(text) => {
+            setOpen(null);
+            onToast({ text, tone: "ok" });
+          }}
+        />
+      ) : null}
+      {open?.kind === "share" ? <ShareLinkDialog row={open.row} onClose={() => setOpen(null)} onCopied={() => onToast({ text: tr("Link copied"), tone: "ok" })} /> : null}
+      {open?.kind === "delete" ? (
+        <ConfirmDialog
+          title={tr("Delete Template")}
+          body={tr("Are you sure you want to delete this template?")}
+          confirmLabel={tr("Delete")}
+          danger
+          onCancel={() => setOpen(null)}
+          onConfirm={() => {
+            const id = open.row.id;
+            setOpen(null);
+            void run(() => deleteTemplate(id), tr("Template deleted"), tr("Could not delete the template. Check your connection and try again."));
+          }}
+        />
+      ) : null}
     </main>
   );
 }
 
-async function loadFormTemplates() {
-  const snap = await getDocs(collection(db, "form_templates"));
-  return snap.docs.map((docSnap) => normalizeTemplate(docSnap.id, docSnap.data() as Record<string, unknown>));
+/** describeAudience, with each group name in the interface language. */
+function audienceText(roles: string[] | null): string {
+  return describeAudience(roles)
+    .split(", ")
+    .map((part) => tr(part))
+    .join(", ");
 }
 
-function normalizeTemplate(id: string, data: Record<string, unknown>): FormTemplateRecord {
-  return {
-    id,
-    name: stringValue(data.name) || "Untitled Template",
-    description: stringValue(data.description),
-    fieldsCount: fieldsCount(data.fields),
-    isActive: data.isActive !== false,
-    version: numberValue(data.version) || 1,
-    createdAt: dateValue(data.createdAt),
-    updatedAt: dateValue(data.updatedAt) ?? dateValue(data.createdAt),
-  };
+function Empty({ icon, title, body }: { icon: ReactNode; title: string; body: string }) {
+  return (
+    <div className="grid place-items-center py-24 text-center">
+      <span className="text-[#D1D5DB]">{icon}</span>
+      <h2 className="mt-4 text-lg font-semibold text-[#4B5563]">{title}</h2>
+      <p className="mt-2 text-sm text-[#6B7280]">{body}</p>
+    </div>
+  );
 }
 
-function shouldPreferTemplate(candidate: FormTemplateRecord, existing: FormTemplateRecord) {
-  if (candidate.isActive && !existing.isActive) return true;
-  if (candidate.isActive !== existing.isActive) return false;
-  if (candidate.version !== existing.version) return candidate.version > existing.version;
-  return (candidate.updatedAt?.getTime() ?? candidate.createdAt?.getTime() ?? 0) > (existing.updatedAt?.getTime() ?? existing.createdAt?.getTime() ?? 0);
+function TemplateCard({ row, onAction }: { row: TemplateRow; onAction: (action: string) => void }) {
+  const [menu, setMenu] = useState(false);
+  const created = row.createdAtMs === null ? null : new Date(row.createdAtMs).toLocaleDateString(dateLocale(), { month: "short", day: "numeric" });
+  const items: Array<{ action: string; label: string; icon: ReactNode; danger?: boolean }> = [
+    { action: "edit", label: tr("Edit"), icon: <Pencil size={18} /> },
+    { action: "audience", label: tr("Who can see this"), icon: <Users size={18} /> },
+    { action: "share", label: tr("Share link"), icon: <Link2 size={18} /> },
+    { action: "duplicate", label: tr("Duplicate"), icon: <Copy size={18} /> },
+    row.isActive ? { action: "deactivate", label: tr("Deactivate"), icon: <Pause size={18} /> } : { action: "activate", label: tr("Activate"), icon: <Play size={18} /> },
+  ];
+
+  return (
+    <div className="relative flex h-[300px] flex-col rounded-lg border border-[#E5E7EB] bg-white shadow-[0_2px_8px_rgba(0,0,0,0.05)]">
+      <button type="button" onClick={() => onAction("edit")} className="flex h-full flex-col overflow-hidden rounded-lg text-left" aria-label={tr("Edit {name}", { name: row.name })}>
+        <div className="relative grid h-20 w-full shrink-0 place-items-center bg-[#10B981]/15">
+          <Layers size={40} className="text-[#10B981]" />
+          <span className={`absolute left-2 top-2 rounded-xl px-2 py-1 text-[10px] font-medium text-white ${row.isActive ? "bg-[#4CAF50]" : "bg-[#9E9E9E]"}`}>{row.isActive ? tr("Active") : tr("Inactive")}</span>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col p-4">
+          <p className="line-clamp-2 text-base font-semibold text-[#1F2937]">{row.name}</p>
+          {row.description ? <p className="mt-1 line-clamp-2 text-xs text-[#4B5563]">{row.description}</p> : null}
+          <div className="mt-auto">
+            <p className="flex items-center gap-1 truncate text-[11px] text-[#4B5563]">
+              <Users size={14} className="shrink-0 text-[#9CA3AF]" />
+              <span className="truncate">{audienceText(row.allowedRoles)}</span>
+            </p>
+            <p className="mt-1 flex items-center gap-1 text-xs text-[#6B7280]">
+              <HelpCircle size={14} className="text-[#9CA3AF]" />
+              {tr(row.fields.length === 1 ? "{count} field" : "{count} fields", { count: row.fields.length })}
+              <span className="ml-auto text-[11px] text-[#9CA3AF]">{created}</span>
+            </p>
+          </div>
+        </div>
+      </button>
+      <div className="absolute right-1 top-1">
+        <button
+          type="button"
+          aria-label={tr("More options")}
+          aria-haspopup="menu"
+          aria-expanded={menu}
+          onClick={() => setMenu((v) => !v)}
+          className="grid h-10 w-10 place-items-center rounded-full text-[#4B5563] hover:bg-black/5"
+        >
+          <MoreVertical size={20} />
+        </button>
+        {menu ? (
+          <>
+            <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} aria-hidden />
+            <div role="menu" className="absolute right-0 top-10 z-20 w-52 rounded-md border border-[#E5E7EB] bg-white py-1 shadow-lg">
+              {items.map((item) => (
+                <MenuItem
+                  key={item.action}
+                  {...item}
+                  onClick={() => {
+                    setMenu(false);
+                    onAction(item.action);
+                  }}
+                />
+              ))}
+              <hr className="my-1 border-[#E5E7EB]" />
+              <MenuItem
+                action="delete"
+                label={tr("Delete")}
+                icon={<Trash2 size={18} />}
+                danger
+                onClick={() => {
+                  setMenu(false);
+                  onAction("delete");
+                }}
+              />
+            </div>
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
-function fieldsCount(value: unknown) {
-  if (Array.isArray(value)) return value.length;
-  if (value && typeof value === "object") return Object.keys(value).length;
-  return 0;
+function MenuItem({ label, icon, danger = false, onClick }: { action: string; label: string; icon: ReactNode; danger?: boolean; onClick: () => void }) {
+  return (
+    <button type="button" role="menuitem" onClick={onClick} className={`flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm hover:bg-[#F9FAFB] ${danger ? "text-[#DC2626]" : "text-[#1F2937]"}`}>
+      {icon}
+      {label}
+    </button>
+  );
 }
 
-function dateValue(value: unknown): Date | null {
-  if (value instanceof Timestamp) return value.toDate();
-  if (value instanceof Date) return value;
-  if (typeof value === "string") {
-    const parsed = new Date(value);
-    if (!Number.isNaN(parsed.getTime())) return parsed;
-  }
-  if (value && typeof value === "object" && "toDate" in value && typeof value.toDate === "function") {
-    const parsed = value.toDate();
-    return parsed instanceof Date ? parsed : null;
-  }
-  return null;
-}
-
-function numberValue(value: unknown) {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string") {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : 0;
-  }
-  return 0;
-}
-
-function stringValue(value: unknown) {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-function formatShortDate(date: Date | null) {
-  if (!date) return "";
-  return new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(date);
-}
-
-function initialsFor(user: User | null) {
-  const source = user?.displayName || user?.email || "Administrator";
-  return source
-    .replace(/@.*/, "")
-    .split(/[\s._-]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("") || "AD";
+function AccessPrompt({ access }: { access: Access }) {
+  const checking = access === "checking";
+  const title = checking
+    ? tr("Checking admin access")
+    : access === "signedOut"
+      ? tr("Admin sign-in required")
+      : access === "notMoved"
+        ? tr("Form Templates")
+        : tr("Access Restricted");
+  const body = checking
+    ? tr("Please wait while we verify your dashboard permissions.")
+    : access === "signedOut"
+      ? tr("Sign in with an administrator account before managing forms.")
+      : access === "notMoved"
+        ? tr("Open Form Builder from the dashboard menu.")
+        : tr("Your signed-in account does not have administrator permissions for this module.");
+  return (
+    <main className="grid min-h-screen place-items-center bg-[#F8FAFC] px-5 text-[#0F172A]">
+      <section className="w-full max-w-md rounded-2xl border border-black/10 bg-white px-6 py-10 text-center shadow-sm">
+        <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[#EFF6FF] text-[#0386FF]">
+          {checking ? <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#BFDBFE] border-t-[#0386FF]" /> : <Lock size={24} />}
+        </div>
+        <h1 className="mt-4 text-xl font-bold">{title}</h1>
+        <p className="mt-2 text-sm leading-6 text-[#64748B]">{body}</p>
+      </section>
+    </main>
+  );
 }

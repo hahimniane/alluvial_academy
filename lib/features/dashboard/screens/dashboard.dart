@@ -325,7 +325,7 @@ class _DashboardPageState extends State<DashboardPage> {
         // the decision, admin note and teacher notification for each form.
         return AdminAllSubmissionsScreen(key: ValueKey(_refreshTrigger));
       case 10:
-        return const FormsListScreen(); // Allows selecting and editing forms
+        return const AdminFormsBuilderEntry(); // Allows selecting and editing forms
       case 11:
         return const AdminTasksEntry();
       case 12:
