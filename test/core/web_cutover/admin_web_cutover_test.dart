@@ -66,14 +66,16 @@ void main() {
       AdminWebCutover.noShowAlerts,
       AdminWebCutover.sendNotification,
       AdminWebCutover.timesheetReview,
+      AdminWebCutover.adminHome,
     };
-    expect(ids.length, 6);
+    expect(ids.length, 7);
     expect(ids, contains('admin_public_site_cms_web_cutover'));
     expect(ids, contains('admin_curriculum_books_web_cutover'));
     expect(ids, contains('admin_decision_history_web_cutover'));
     expect(ids, contains('admin_no_show_alerts_web_cutover'));
     expect(ids, contains('admin_send_notification_web_cutover'));
     expect(ids, contains('admin_timesheet_review_web_cutover'));
+    expect(ids, contains('admin_home_web_cutover'));
   });
 
   test('off the web no switch is read and the answer is no', () async {
@@ -85,6 +87,7 @@ void main() {
       AdminWebCutover.noShowAlerts,
       AdminWebCutover.sendNotification,
       AdminWebCutover.timesheetReview,
+      AdminWebCutover.adminHome,
     ]) {
       expect(await AdminWebCutover.shouldUseWebPage(id, 'a1'), isFalse);
     }

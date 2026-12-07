@@ -23,6 +23,7 @@ test("each screen has its own switch, matching the Dart ids", () => {
     "admin_class_recordings_web_cutover",
     "admin_curriculum_books_web_cutover",
     "admin_decision_history_web_cutover",
+    "admin_home_web_cutover",
     "admin_no_show_alerts_web_cutover",
     "admin_public_site_cms_web_cutover",
     "admin_send_notification_web_cutover",
