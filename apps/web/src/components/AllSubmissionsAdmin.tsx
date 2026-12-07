@@ -1,504 +1,804 @@
 "use client";
 
-import Link from "next/link";
 import { onAuthStateChanged, type User } from "firebase/auth";
-import { collection, getDocs, limit, orderBy, query, Timestamp, where } from "firebase/firestore";
-import { useEffect, useMemo, useState } from "react";
-import {
-  CalendarDays,
-  ChevronLeft,
-  ChevronRight,
-  Inbox,
-  LayoutPanelLeft,
-  Lock,
-  Menu,
-  Search,
-  Settings,
-  Star,
-  X,
-} from "lucide-react";
-import { AdminDashboardShell } from "@/components/AdminDashboardShell";
+import { doc, getDoc } from "firebase/firestore";
+import { ArrowLeft, BarChart3, Check, ChevronLeft, ChevronRight, Inbox, Lock, PanelRight, Search, Settings, Star, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { auth, db } from "@/lib/firebase";
 import { isCurrentUserAdmin } from "@/lib/userRoles";
+import { tr } from "@/lib/i18n";
+import {
+  STATUS_OPTIONS,
+  SUBMISSIONS_CUTOVER_DOC,
+  availableFormKeys,
+  currentYearMonth,
+  filterSubmissions,
+  formKeyTitle,
+  formKeysLabel,
+  groupByTeacher,
+  hasActiveFilters,
+  initialMonth,
+  isYearMonth,
+  monthOptions,
+  parsePreferences,
+  publicSubmitters,
+  quickStats,
+  shiftYearMonth,
+  sortTeacherIds,
+  statusOptionLabel,
+  storedTitles,
+  submissionsCutoverAllows,
+  teacherMatches,
+  titlesToFetch,
+  toSubmission,
+  type AdminPreferences,
+  type Submission,
+  type SubmissionFilters,
+  type TeacherInfo,
+} from "@/lib/adminSubmissions";
+import { fetchAllSubmissions, fetchFormTitles, fetchMonthSubmissions, fetchTeachers, fetchUsers, loadPreferences, savePreferences } from "@/lib/adminSubmissionsData";
+import { SubmissionDetailsDialog } from "@/components/admin-submissions/SubmissionDetails";
+import { TeacherPopup, TeacherSheet } from "@/components/admin-submissions/TeacherSubmissions";
+import { ReviewMode } from "@/components/admin-submissions/ReviewMode";
+import { Dialog, Sheet, ToastView, monthLabel, type Toast } from "@/components/admin-submissions/ui";
 
-type AccessState = "checking" | "signedOut" | "allowed" | "denied";
-type StatusFilter = "all" | "completed" | "pending" | "draft";
+type Access = "checking" | "signedOut" | "denied" | "notMoved" | "allowed";
+type Data = Record<string, unknown>;
+type Picker = "teachers" | "month" | "status" | "forms" | null;
 
-type TeacherRecord = {
-  id: string;
-  name: string;
-  email: string;
-};
+const LOADING_MESSAGES = ["Loading Daily Report forms…", "Loading Weekly Report forms…", "Loading Monthly Report forms…", "Loading teacher submissions…", "Almost there…"];
 
-type SubmissionRecord = {
-  id: string;
-  userId: string;
-  /** Typed by someone who answered through the form's public link (no account). */
-  submitterName: string;
-  formId: string;
-  formTitle: string;
-  status: string;
-  formType: string;
-  yearMonth: string | null;
-  submittedAt: Date | null;
-};
+/** Tells the Flutter page around the frame to do something only it can (open the audit screen, go back). */
+function postToFlutter(frame: string | null, message: Data) {
+  if (window.parent && window.parent !== window) window.parent.postMessage({ source: "alluwal-admin-forms", frame, ...message }, window.location.origin);
+}
 
-const statusOptions: { value: StatusFilter; label: string }[] = [
-  { value: "all", label: "All Status" },
-  { value: "completed", label: "Completed" },
-  { value: "pending", label: "Pending" },
-  { value: "draft", label: "Draft" },
-];
-
+/**
+ * Admin → All Submissions. Renders only inside the Flutter web app's content
+ * area (same-origin iframe, `?embed=1`), and only for admins that
+ * settings/admin_forms_submissions_web_cutover moves here; a direct visit goes
+ * to the Flutter app. Feature IDs: docs/migrations/admin-forms.
+ */
 export function AllSubmissionsAdmin() {
-  const [access, setAccess] = useState<AccessState>("checking");
+  const [embedded, setEmbedded] = useState(false);
+  const [access, setAccess] = useState<Access>("checking");
   const [user, setUser] = useState<User | null>(null);
-  const [teachers, setTeachers] = useState<Record<string, TeacherRecord>>({});
-  const [submissions, setSubmissions] = useState<SubmissionRecord[]>([]);
+  const [params, setParams] = useState<{ teacher: string | null; month: string | null; back: boolean; frame: string | null }>({
+    teacher: null,
+    month: null,
+    back: false,
+    frame: null,
+  });
+
+  const [prefs, setPrefs] = useState<AdminPreferences>(parsePreferences(null));
+  const [teachers, setTeachers] = useState<Record<string, TeacherInfo>>({});
+  const [pickerIds, setPickerIds] = useState<string[]>([]);
+  const [subs, setSubs] = useState<Submission[]>([]);
+  const [titles, setTitles] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const [month, setMonth] = useState<string | null>(null);
+  const [teacherIds, setTeacherIds] = useState<Set<string>>(new Set());
+  const [status, setStatus] = useState<string | null>(null);
+  const [formKeys, setFormKeys] = useState<Set<string>>(new Set());
+  const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const [selectedStatus, setSelectedStatus] = useState<StatusFilter>("all");
-  const [selectedMonth, setSelectedMonth] = useState(currentYearMonth());
-  const [showAllMonths, setShowAllMonths] = useState(false);
-  const [message, setMessage] = useState("");
+
+  const [picker, setPicker] = useState<Picker>(null);
+  const [popupTeacher, setPopupTeacher] = useState<string | null>(null);
+  const [details, setDetails] = useState<string | null>(null);
+  const [reviewIds, setReviewIds] = useState<string[] | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [wide, setWide] = useState(true);
+  const [toast, setToast] = useState<Toast>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const loadToken = useRef(0);
+  const titlesRef = useRef(titles);
+  titlesRef.current = titles;
+  const teachersRef = useRef(teachers);
+  teachersRef.current = teachers;
 
   useEffect(() => {
+    const search = new URLSearchParams(window.location.search);
+    const inFlutterFrame = window.self !== window.top || search.has("embed");
+    if (!inFlutterFrame) {
+      window.location.replace("/app/");
+      return;
+    }
+    setEmbedded(true);
+    const month = search.get("month");
+    setParams({ teacher: search.get("teacher") || null, month: isYearMonth(month) ? month : null, back: search.get("back") === "1", frame: search.get("frame") });
+    const update = () => setWide(window.innerWidth > 600);
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+
+  // F-001: admin + the cutover switch.
+  useEffect(() => {
     let mounted = true;
-    return onAuthStateChanged(auth, async (nextUser) => {
+    const stop = onAuthStateChanged(auth, async (nextUser) => {
       if (!mounted) return;
       setUser(nextUser);
-      setMessage("");
       if (!nextUser) {
         setAccess("signedOut");
-        setLoading(false);
         return;
       }
-
       setAccess("checking");
-      setLoading(true);
       try {
-        const allowed = await isCurrentUserAdmin(nextUser);
-        if (!mounted) return;
-        if (!allowed) {
-          setAccess("denied");
+        if (!(await isCurrentUserAdmin(nextUser))) {
+          if (mounted) setAccess("denied");
+          return;
+        }
+        const snap = await getDoc(doc(db, SUBMISSIONS_CUTOVER_DOC.collection, SUBMISSIONS_CUTOVER_DOC.id));
+        if (mounted) setAccess(submissionsCutoverAllows(snap.exists() ? snap.data() : null, nextUser.uid) ? "allowed" : "notMoved");
+      } catch {
+        if (mounted) setAccess("denied");
+      }
+    });
+    return () => {
+      mounted = false;
+      stop();
+    };
+  }, []);
+
+  useEffect(() => () => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+  }, []);
+
+  const showToast = useCallback((next: NonNullable<Toast>) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast(next);
+    toastTimer.current = setTimeout(() => setToast(null), 3500);
+  }, []);
+
+  // Titles and names for what was just loaded (F-008 / F-009).
+  const enrich = useCallback(async (list: Submission[], token: number) => {
+    const stored = storedTitles(list);
+    if (Object.keys(stored).length) setTitles((current) => ({ ...stored, ...current }));
+    const publicOnes = publicSubmitters(list, teachersRef.current);
+    if (Object.keys(publicOnes).length) {
+      teachersRef.current = { ...publicOnes, ...teachersRef.current };
+      setTeachers((current) => ({ ...publicOnes, ...current }));
+    }
+    const missingTitles = titlesToFetch(list, { ...titlesRef.current, ...stored });
+    const missingUsers = [...new Set(list.map((sub) => sub.userId).filter((id): id is string => Boolean(id) && !(id! in teachersRef.current)))];
+    const [fetchedTitles, fetchedUsers] = await Promise.all([
+      Object.keys(missingTitles).length ? fetchFormTitles(missingTitles) : Promise.resolve({} as Record<string, string>),
+      missingUsers.length ? fetchUsers(missingUsers) : Promise.resolve({} as Record<string, TeacherInfo>),
+    ]);
+    if (token !== loadToken.current) return;
+    if (Object.keys(fetchedTitles).length) setTitles((current) => ({ ...current, ...fetchedTitles }));
+    if (Object.keys(fetchedUsers).length) {
+      teachersRef.current = { ...teachersRef.current, ...fetchedUsers };
+      setTeachers((current) => ({ ...current, ...fetchedUsers }));
+    }
+  }, []);
+
+  /** Loads one month (F-005) or every submission (null, F-007). */
+  const load = useCallback(
+    async (target: string | null) => {
+      const token = ++loadToken.current;
+      setMonth(target);
+      setLoading(true);
+      setLoadingMore(false);
+      setSubs([]);
+      try {
+        if (target) {
+          const list = await fetchMonthSubmissions(target);
+          if (token !== loadToken.current) return;
+          await enrich(list, token);
+          if (token !== loadToken.current) return;
+          setSubs(list);
           setLoading(false);
           return;
         }
-        setAccess("allowed");
-        const [teacherRecords, responseRecords] = await Promise.all([
-          loadTeachers(),
-          loadSubmissions({ yearMonth: selectedMonth, showAllMonths }),
-        ]);
-        if (!mounted) return;
-        setTeachers(teacherRecords);
-        setSubmissions(responseRecords);
+        let first = true;
+        await fetchAllSubmissions(
+          (page) => {
+            setSubs((current) => [...current, ...page]);
+            void enrich(page, token);
+            if (first) {
+              first = false;
+              setLoading(false);
+              setLoadingMore(true);
+            }
+          },
+          () => token !== loadToken.current,
+        );
+        if (token === loadToken.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       } catch (error) {
-        if (mounted) setMessage(error instanceof Error ? error.message : "Could not load submissions.");
-      } finally {
-        if (mounted) setLoading(false);
+        if (token !== loadToken.current) return;
+        setLoading(false);
+        setLoadingMore(false);
+        showToast({ text: `${tr("Error loading data")}: ${error instanceof Error ? error.message : String(error)}`, tone: "error" });
       }
+    },
+    [enrich, showToast],
+  );
+
+  // First load once access is granted: preferences, teachers, then the opening view (F-002 / F-003).
+  useEffect(() => {
+    if (access !== "allowed" || !user) return;
+    let live = true;
+    (async () => {
+      let loaded = parsePreferences(null);
+      try {
+        loaded = parsePreferences(await loadPreferences(user.uid));
+      } catch {
+        // Defaults when the preferences cannot be read.
+      }
+      if (!live) return;
+      setPrefs(loaded);
+      if (params.teacher) setTeacherIds(new Set([params.teacher]));
+      fetchTeachers()
+        .then((found) => {
+          if (!live) return;
+          teachersRef.current = { ...teachersRef.current, ...found };
+          setTeachers((current) => ({ ...current, ...found }));
+          setPickerIds(Object.keys(found));
+        })
+        .catch(() => undefined);
+      void load(initialMonth({ month: params.month, showAllByDefault: loaded.defaultShowAllMonths }));
+    })();
+    return () => {
+      live = false;
+    };
+  }, [access, user, params, load]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(searchInput.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  const filters: SubmissionFilters = useMemo(() => ({ teacherIds, month, status, formKeys, search }), [teacherIds, month, status, formKeys, search]);
+  const filtered = useMemo(() => filterSubmissions(subs, filters, teachers, titles), [subs, filters, teachers, titles]);
+  const stats = useMemo(() => quickStats(filtered), [filtered]);
+  const grouped = useMemo(() => groupByTeacher(filtered), [filtered]);
+  const favorites = useMemo(() => new Set(prefs.favoriteTeacherIds), [prefs.favoriteTeacherIds]);
+  const rowIds = useMemo(() => sortTeacherIds(grouped.keys(), favorites, teachers), [grouped, favorites, teachers]);
+  const formOptions = useMemo(() => availableFormKeys(subs, filters, teachers, titles), [subs, filters, teachers, titles]);
+  const byId = useMemo(() => new Map(subs.map((sub) => [sub.id, sub])), [subs]);
+
+  /** A decision or note saved elsewhere shows on the list at once. */
+  const patchSubmission = useCallback((id: string, data: Data) => {
+    setSubs((current) => {
+      const index = current.findIndex((sub) => sub.id === id);
+      if (index < 0) return current;
+      const before = current[index].data;
+      if (before.reviewStatus === data.reviewStatus && before.adminNote === data.adminNote && before.status === data.status) return current;
+      const next = [...current];
+      next[index] = toSubmission(id, data);
+      return next;
     });
   }, []);
 
-  useEffect(() => {
-    if (access !== "allowed") return;
-    let mounted = true;
-    setLoading(true);
-    setMessage("");
-    void loadSubmissions({ yearMonth: selectedMonth, showAllMonths })
-      .then((records) => {
-        if (mounted) setSubmissions(records);
-      })
-      .catch((error) => {
-        if (mounted) {
-          setSubmissions([]);
-          setMessage(error instanceof Error ? error.message : "Could not load submissions.");
-        }
-      })
-      .finally(() => {
-        if (mounted) setLoading(false);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [access, selectedMonth, showAllMonths]);
-
-  const filteredSubmissions = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    return submissions.filter((submission) => {
-      if (selectedStatus !== "all" && normalizeStatus(submission.status) !== selectedStatus) return false;
-      if (!term) return true;
-      const teacher = teachers[submission.userId];
-      return [submission.formTitle, teacher?.name, teacher?.email, submission.submitterName].some((value) => (value ?? "").toLowerCase().includes(term));
-    });
-  }, [search, selectedStatus, submissions, teachers]);
-
-  const stats = useMemo(() => quickStats(filteredSubmissions), [filteredSubmissions]);
-  const groupedTeachers = useMemo(() => groupByTeacher(filteredSubmissions, teachers), [filteredSubmissions, teachers]);
-  const monthLabel = showAllMonths ? "All time" : formatMonth(selectedMonth);
-
-  if (access !== "allowed") {
-    return <AllSubmissionsAccessPrompt access={access} />;
+  async function persistPrefs(next: AdminPreferences) {
+    setPrefs(next);
+    if (!user) return;
+    try {
+      await savePreferences(user.uid, next);
+      showToast({ text: tr("Preferences saved"), tone: "ok" });
+    } catch {
+      showToast({ text: tr("Could not save your preferences. Check your connection and try again."), tone: "error" });
+    }
   }
 
-  return (
-    <AdminDashboardShell activeLabel="All Submissions" breadcrumb="Forms / All Submissions">
-      <main className="min-h-[calc(100vh-56px)] bg-white text-[#1E293B]">
-        <header className="lg:hidden">
-          <div className="grid min-h-14 grid-cols-[48px_1fr_48px] items-center bg-white px-3 text-[#0F172A]">
-            <button type="button" aria-label="Menu" className="grid h-11 w-11 place-items-center rounded-xl">
-              <Menu size={20} />
-            </button>
-            <div className="min-w-0 text-center">
-              <div className="truncate text-sm font-black">Alluwal Education Hub</div>
-            </div>
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-[#009688] text-[11px] font-black text-white">
-              {initialsFor(user)}
-            </span>
-          </div>
-        </header>
+  function toggleFavorite(uid: string) {
+    const ids = favorites.has(uid) ? prefs.favoriteTeacherIds.filter((id) => id !== uid) : [...prefs.favoriteTeacherIds, uid];
+    void persistPrefs({ ...prefs, favoriteTeacherIds: ids });
+  }
 
-        <section className="border-b border-[#E2E8F0] bg-white px-3 pb-2 pt-2">
-          <div className="flex min-h-8 items-center gap-2">
-            <span className="text-[#64748B]">
-              <ChevronLeft size={20} />
-            </span>
-            <h1 className="shrink-0 text-sm font-semibold text-[#1E293B]">All Submissions (Admin)</h1>
-            <p className="min-w-0 truncate text-[11px] text-[#94A3B8]">
-              {stats.total} total · {stats.teachers} teachers · {stats.completed} done · {stats.pending} pending
-            </p>
-            <div className="ml-auto flex shrink-0 items-center gap-1 max-[700px]:hidden">
-              <IconButton label="Review mode" onClick={() => setMessage("Review mode stays in Flutter until the review/export flow is migrated.")}>
-                <LayoutPanelLeft size={18} />
+  function clearFilters() {
+    setTeacherIds(new Set());
+    setStatus(null);
+    setFormKeys(new Set());
+    void load(null);
+  }
+
+  if (!embedded) return null;
+  if (access !== "allowed") return <AccessPrompt access={access} />;
+
+  const active = hasActiveFilters(filters);
+  const popupSubs = popupTeacher ? grouped.get(popupTeacher) ?? [] : [];
+  const detailsSub = details ? byId.get(details) ?? null : null;
+  const reviewSubs = reviewIds ? reviewIds.map((id) => byId.get(id)).filter((sub): sub is Submission => Boolean(sub)) : null;
+  const singleTeacher = teacherIds.size === 1 ? [...teacherIds][0] : null;
+
+  return (
+    <main className="flex min-h-screen flex-col bg-white text-[#1E293B]">
+      {loading ? (
+        <LoadingPlaceholder />
+      ) : (
+        <>
+          <section className="bg-white px-3 pt-1.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {params.back ? (
+                <button type="button" onClick={() => postToFlutter(params.frame, { type: "close" })} aria-label={tr("Back")} className="grid h-8 w-8 place-items-center rounded-full hover:bg-[#F1F5F9]">
+                  <ArrowLeft size={18} />
+                </button>
+              ) : null}
+              <h1 className="text-sm font-semibold">{tr("All Submissions")}</h1>
+              <p className="text-[11px] text-[#94A3B8]">
+                {tr("{total} total · {teachers} teachers · {completed} done · {pending} pending", stats)}
+              </p>
+              {loadingMore ? (
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-[#64748B]" role="status">
+                  <span className="h-3 w-3 animate-spin rounded-full border-2 border-[#DBEAFE] border-t-[#0386FF]" aria-hidden />
+                  {tr("Loading more submissions…")}
+                </span>
+              ) : null}
+              <span className="flex-1" />
+              <IconButton label={tr("Review mode")} onClick={() => filtered.length > 0 && setReviewIds(filtered.map((sub) => sub.id))}>
+                <PanelRight size={18} />
               </IconButton>
-              <IconButton label="Preferences" onClick={() => setMessage("Admin submission preferences stay in Flutter until settings are migrated.")}>
+              {singleTeacher ? (
+                <IconButton label={tr("View Audit")} onClick={() => postToFlutter(params.frame, { type: "openTeacherAudit", teacherId: singleTeacher, yearMonth: month })}>
+                  <BarChart3 size={18} />
+                </IconButton>
+              ) : null}
+              <IconButton label={tr("Admin Preferences")} onClick={() => setSettingsOpen(true)}>
                 <Settings size={18} />
               </IconButton>
             </div>
-          </div>
-
-          <div className="mt-1 flex min-h-[30px] items-center gap-1 overflow-x-auto">
-            <label className="relative block h-[26px] w-[200px] shrink-0 max-[700px]:w-[198px]">
-              <span className="sr-only">Search submissions</span>
-              <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#64748B]" size={16} />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search by teacher or f..."
-                aria-label="Search submissions"
-                className="h-full w-full rounded-md border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs outline-none placeholder:text-[#94A3B8] focus:border-[#0386FF]"
-              />
-              {search ? (
-                <button type="button" onClick={() => setSearch("")} aria-label="Clear search" className="absolute right-1 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center text-[#64748B]">
-                  <X size={14} />
+            <div className="flex flex-wrap items-center gap-1.5 py-1.5">
+              <div className="relative w-[200px]">
+                <Search size={14} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[#94A3B8]" />
+                <input
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder={tr("Search by teacher or form...")}
+                  aria-label={tr("Search by teacher or form...")}
+                  className="h-[30px] w-full rounded-md border border-[#E2E8F0] pl-7 pr-7 text-xs outline-none focus:border-[#0386FF]"
+                />
+                {searchInput ? (
+                  <button type="button" onClick={() => setSearchInput("")} aria-label={tr("Clear")} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#94A3B8]">
+                    <X size={14} />
+                  </button>
+                ) : null}
+              </div>
+              <Chip active={teacherIds.size > 0} onClick={() => setPicker("teachers")}>
+                {teacherIds.size === 0 ? tr("Teachers (All)") : `${tr("Teachers")} (${teacherIds.size})`}
+              </Chip>
+              <Chip active={month !== null} onClick={() => setPicker("month")}>
+                {month === null ? tr("All Time") : monthLabel(month)}
+              </Chip>
+              <Chip active={status !== null} onClick={() => setPicker("status")}>
+                {tr(statusOptionLabel(status))}
+              </Chip>
+              <Chip active={formKeys.size > 0} onClick={() => setPicker("forms")}>
+                {formKeysLabel(formKeys, titles, tr("All forms"))}
+              </Chip>
+              {active ? (
+                <button type="button" onClick={clearFilters} className="h-[26px] rounded bg-[#FEE2E2] px-2 text-[11px] font-medium text-[#DC2626]">
+                  {tr("Clear")}
                 </button>
               ) : null}
-            </label>
-            <Chip label="Teachers (All)" />
-            <Chip label={monthLabel} active={!showAllMonths} onClick={() => setShowAllMonths(false)} />
-            <select
-              value={selectedStatus}
-              onChange={(event) => setSelectedStatus(event.target.value as StatusFilter)}
-              aria-label="Submission status"
-              className="h-[26px] shrink-0 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-[11px] text-[#64748B] outline-none focus:border-[#0386FF]"
-            >
-              {statusOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <Chip label="All forms" />
-            {(search || selectedStatus !== "all" || showAllMonths) ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearch("");
-                  setSelectedStatus("all");
-                  setShowAllMonths(false);
-                  setSelectedMonth(currentYearMonth());
-                }}
-                className="h-[26px] shrink-0 rounded px-2 text-[11px] font-medium text-[#EF4444] bg-[#FEE2E2]"
-              >
-                Clear
-              </button>
-            ) : null}
-          </div>
-        </section>
-
-        {!showAllMonths ? (
-          <section className="flex min-h-[54px] items-center gap-3 bg-[#EFF6FF] px-3">
-            <button type="button" aria-label="Previous month" onClick={() => setSelectedMonth(addMonths(selectedMonth, -1))} className="grid h-8 w-8 shrink-0 place-items-center text-[#94A3B8]">
-              <ChevronLeft size={20} />
-            </button>
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#0386FF]/10 text-[#0386FF]">
-              <CalendarDays size={20} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <h2 className="text-sm font-semibold text-[#1E293B]">{formatMonth(selectedMonth)}</h2>
-              <p className="text-xs text-[#94A3B8]">
-                {filteredSubmissions.length} submission{filteredSubmissions.length === 1 ? "" : "s"}
-              </p>
             </div>
-            <button type="button" aria-label="Next month" onClick={() => setSelectedMonth(addMonths(selectedMonth, 1))} className="grid h-8 w-8 shrink-0 place-items-center text-[#94A3B8]">
-              <ChevronRight size={20} />
-            </button>
-            <button type="button" onClick={() => setShowAllMonths(true)} className="h-8 shrink-0 px-2 text-xs font-medium text-[#0386FF]">
-              View All
-            </button>
           </section>
-        ) : null}
+          <div className="h-px bg-[#E2E8F0]" />
+          {month !== null ? (
+            <MonthBanner month={month} count={filtered.length} onMove={(delta) => void load(shiftYearMonth(month, delta))} onViewAll={() => void load(null)} />
+          ) : null}
+          <section className="min-h-0 flex-1">
+            {filtered.length === 0 && !loadingMore ? (
+              <div className="grid min-h-[300px] place-items-center text-center">
+                <div>
+                  <Inbox size={36} className="mx-auto text-[#D1D5DB]" aria-hidden />
+                  <p className="mt-2 text-[13px] text-[#64748B]">{tr("No submissions found")}</p>
+                  <p className="mt-1 text-[11px] text-[#94A3B8]">{tr("Try adjusting your filters")}</p>
+                </div>
+              </div>
+            ) : (
+              <ul>
+                {rowIds.map((uid) => {
+                  const name = teachers[uid]?.name ?? tr("Unknown");
+                  const isFav = favorites.has(uid);
+                  return (
+                    <li key={uid} className="flex items-center gap-2.5 border-b border-[#F1F5F9] px-3 py-2 hover:bg-[#F8FAFC]">
+                      <button type="button" onClick={() => setPopupTeacher(uid)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
+                        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[#EFF6FF] text-xs font-semibold text-[#0386FF]">{name ? name[0].toUpperCase() : "?"}</span>
+                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[#1E293B]">{name}</span>
+                        <span className="text-xs text-[#64748B]">{grouped.get(uid)?.length ?? 0}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleFavorite(uid)}
+                        aria-pressed={isFav}
+                        aria-label={tr("Add to favorites")}
+                        className="grid h-7 w-7 place-items-center rounded-full hover:bg-[#FEF3C7]"
+                      >
+                        <Star size={16} className={isFav ? "fill-[#F59E0B] text-[#F59E0B]" : "text-[#CBD5E1]"} />
+                      </button>
+                      <ChevronRight size={16} className="text-[#CBD5E1]" aria-hidden />
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        </>
+      )}
 
-        {message ? <p className="mx-3 mt-2 rounded-lg bg-[#EFF6FF] px-3 py-2 text-xs font-semibold text-[#2563EB]">{message}</p> : null}
+      {picker === "teachers" ? (
+        <TeacherPicker
+          ids={[...new Set([...pickerIds, ...subs.map((sub) => sub.userId).filter((id): id is string => Boolean(id))])]}
+          teachers={teachers}
+          favorites={favorites}
+          selected={teacherIds}
+          onChange={setTeacherIds}
+          onToggleFavorite={toggleFavorite}
+          onClose={() => setPicker(null)}
+        />
+      ) : null}
+      {picker === "month" ? (
+        <MonthPicker
+          months={monthOptions(new Set(subs.map((sub) => sub.yearMonth).filter((ym): ym is string => Boolean(ym))))}
+          current={month}
+          onPick={(next) => {
+            setPicker(null);
+            void load(next);
+          }}
+          onClose={() => setPicker(null)}
+        />
+      ) : null}
+      {picker === "status" ? (
+        <Dialog title={tr("Filter by Status")} onClose={() => setPicker(null)} width="max-w-xs">
+          <ul className="py-1">
+            {STATUS_OPTIONS.map((option) => (
+              <li key={option.value ?? "all"}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatus(option.value);
+                    setPicker(null);
+                  }}
+                  className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm hover:bg-[#F8FAFC]"
+                >
+                  <span className="flex-1">{tr(option.label)}</span>
+                  {status === option.value ? <Check size={16} className="text-[#0386FF]" /> : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Dialog>
+      ) : null}
+      {picker === "forms" ? (
+        <FormPicker options={formOptions} titles={titles} selected={formKeys} onApply={setFormKeys} onClose={() => setPicker(null)} />
+      ) : null}
+      {settingsOpen ? (
+        <SettingsDialog
+          prefs={prefs}
+          onClose={() => setSettingsOpen(false)}
+          onSave={(showAll) => {
+            setSettingsOpen(false);
+            void persistPrefs({ ...prefs, defaultViewMode: "by_teacher", defaultShowAllMonths: showAll });
+            const target = showAll ? null : month ?? currentYearMonth();
+            if (target !== month) void load(target);
+          }}
+        />
+      ) : null}
 
-        <section className={showAllMonths ? "min-h-[calc(100vh-148px)]" : "min-h-[calc(100vh-202px)]"}>
-          {loading ? (
-            <SubmissionsLoading title="All Submissions (Admin)" />
-          ) : filteredSubmissions.length === 0 ? (
-            <EmptySubmissions />
-          ) : (
-            <div className="divide-y divide-[#F1F5F9]">
-              {groupedTeachers.map((entry) => (
-                <TeacherSubmissionRow key={entry.teacherId} entry={entry} onOpen={() => setMessage("Submission detail review stays in Flutter until the detail flow is migrated.")} />
-              ))}
-            </div>
-          )}
-        </section>
-      </main>
-    </AdminDashboardShell>
+      {popupTeacher && wide ? (
+        <TeacherPopup teacherName={teachers[popupTeacher]?.name ?? tr("Unknown")} submissions={popupSubs} titles={titles} onOpen={(sub) => setDetails(sub.id)} onClose={() => setPopupTeacher(null)} />
+      ) : null}
+      {popupTeacher && !wide ? (
+        <TeacherSheet teacherName={teachers[popupTeacher]?.name ?? tr("Unknown")} submissions={popupSubs} titles={titles} onOpen={(sub) => setDetails(sub.id)} onClose={() => setPopupTeacher(null)} />
+      ) : null}
+      {reviewSubs ? (
+        <ReviewMode submissions={reviewSubs} teachers={teachers} titles={titles} onClose={() => setReviewIds(null)} onToast={showToast} onLiveData={patchSubmission} />
+      ) : null}
+      {detailsSub ? (
+        <SubmissionDetailsDialog id={detailsSub.id} data={detailsSub.data} showReview onClose={() => setDetails(null)} onToast={showToast} onLiveData={patchSubmission} />
+      ) : null}
+      <ToastView toast={toast} />
+    </main>
   );
 }
 
-function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
   return (
-    <button type="button" aria-label={label} onClick={onClick} className="grid h-8 w-8 place-items-center rounded text-[#64748B] hover:bg-[#F8FAFC]">
+    <button type="button" onClick={onClick} title={label} aria-label={label} className="grid h-8 w-8 place-items-center rounded-md text-[#64748B] hover:bg-[#F1F5F9]">
       {children}
     </button>
   );
 }
 
-function Chip({ label, active, onClick }: { label: string; active?: boolean; onClick?: () => void }) {
+function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`h-[26px] shrink-0 rounded border px-2 text-[11px] ${
-        active ? "border-[#0386FF]/30 bg-[#0386FF]/10 font-semibold text-[#0386FF]" : "border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]"
+      className={`inline-flex h-[26px] max-w-[260px] items-center truncate rounded border px-2 text-[11px] font-medium ${
+        active ? "border-[#BFDBFE] bg-[#EFF6FF] text-[#0386FF]" : "border-[#E2E8F0] bg-white text-[#475569]"
       }`}
     >
-      {label}
+      <span className="truncate">{children}</span>
     </button>
   );
 }
 
-function SubmissionsLoading({ title }: { title: string }) {
+function LoadingPlaceholder() {
+  const [index, setIndex] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setIndex((i) => (i + 1) % LOADING_MESSAGES.length), 1600);
+    return () => clearInterval(timer);
+  }, []);
   return (
-    <div className="grid min-h-[320px] place-items-center text-center">
-      <div>
-        <div className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-[#DBEAFE] border-t-[#0386FF]" />
-        <p className="mt-3 text-sm font-semibold text-[#64748B]">{title}</p>
-      </div>
-    </div>
-  );
-}
-
-function EmptySubmissions() {
-  return (
-    <div className="grid min-h-[520px] place-items-center px-4 text-center max-[700px]:min-h-[650px]">
-      <div>
-        <Inbox className="mx-auto text-[#D1D5DB]" size={36} strokeWidth={1.8} />
-        <h2 className="mt-2 text-[13px] font-normal text-[#64748B]">No submissions found</h2>
-        <p className="mt-1 text-[11px] text-[#94A3B8]">Try adjusting your filters</p>
-      </div>
-    </div>
-  );
-}
-
-function TeacherSubmissionRow({ entry, onOpen }: { entry: TeacherGroup; onOpen: () => void }) {
-  return (
-    <button type="button" onClick={onOpen} className="flex h-[38px] w-full items-center gap-2 px-3 text-left hover:bg-[#F1F5F9]">
-      <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#0386FF]/10 text-[10px] font-medium text-[#0386FF]">
-        {entry.teacherName.slice(0, 1).toUpperCase() || "?"}
-      </span>
-      <span className="min-w-0 flex-1 truncate text-xs font-medium text-[#1E293B]">{entry.teacherName}</span>
-      <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-semibold text-[#64748B]">{entry.count}</span>
-      <Star size={16} className="text-[#CBD5E1]" />
-      <ChevronRight size={16} className="text-[#CBD5E1]" />
-    </button>
-  );
-}
-
-function AllSubmissionsAccessPrompt({ access }: { access: AccessState }) {
-  const checking = access === "checking";
-  return (
-    <main className="grid min-h-screen place-items-center bg-[#F1F4F8] px-5 text-[#0F172A]">
-      <section className="w-full max-w-md rounded-[20px] border border-black/10 bg-white px-6 py-10 text-center shadow-sm">
-        <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[#EFF6FF] text-[#0386FF]">
-          <Lock size={24} />
+    <div className="grid min-h-[60vh] place-items-center px-6" role="status">
+      <div className="w-full max-w-xs text-center">
+        <div className="flex items-center justify-center gap-2">
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#DBEAFE] border-t-[#0386FF]" aria-hidden />
+          <span className="text-sm font-semibold">{tr("All Submissions")}</span>
         </div>
-        <h1 className="mt-4 text-xl font-bold">
-          {checking ? "Checking admin access" : access === "signedOut" ? "Admin sign-in required" : "Administrator access required"}
-        </h1>
-        <p className="mt-2 text-sm leading-6 text-[#64748B]">
-          {checking
-            ? "Please wait while we verify your dashboard permissions."
-            : access === "signedOut"
-              ? "Sign in with an administrator account before reviewing submissions."
-              : "Your signed-in account does not have administrator permissions for this module."}
-        </p>
-        {!checking ? (
-          <Link href="/login/" className="mt-5 inline-flex min-h-11 items-center justify-center rounded-xl bg-[#001E4E] px-5 text-sm font-semibold text-white">
-            Go to login
-          </Link>
-        ) : null}
+        <div className="mt-4 h-1 overflow-hidden rounded bg-[#EFF6FF]">
+          <div className="h-full w-1/3 animate-pulse rounded bg-[#0386FF]" />
+        </div>
+        <p className="mt-3 text-xs text-[#64748B]">{tr(LOADING_MESSAGES[index])}</p>
+      </div>
+    </div>
+  );
+}
+
+function MonthBanner({ month, count, onMove, onViewAll }: { month: string; count: number; onMove: (delta: number) => void; onViewAll: () => void }) {
+  const isCurrent = month >= currentYearMonth();
+  return (
+    <div className="flex items-center gap-1 border-b border-[#E2E8F0] bg-[#EFF6FF] px-2 py-1.5">
+      <button type="button" onClick={() => onMove(-1)} aria-label={tr("Previous month")} className="grid h-7 w-7 place-items-center rounded hover:bg-white">
+        <ChevronLeft size={16} />
+      </button>
+      <span className="text-[13px] font-semibold">{monthLabel(month)}</span>
+      <span className="text-xs text-[#94A3B8]">{count === 1 ? tr("{count} submission", { count }) : tr("{count} submissions", { count })}</span>
+      <button type="button" onClick={() => onMove(1)} disabled={isCurrent} aria-label={tr("Next month")} className="grid h-7 w-7 place-items-center rounded hover:bg-white disabled:opacity-30">
+        <ChevronRight size={16} />
+      </button>
+      <span className="flex-1" />
+      <button type="button" onClick={onViewAll} className="rounded px-2 py-1 text-xs font-medium text-[#0386FF] hover:bg-white">
+        {tr("View All")}
+      </button>
+    </div>
+  );
+}
+
+function TeacherPicker({
+  ids,
+  teachers,
+  favorites,
+  selected,
+  onChange,
+  onToggleFavorite,
+  onClose,
+}: {
+  ids: string[];
+  teachers: Record<string, TeacherInfo>;
+  favorites: Set<string>;
+  selected: Set<string>;
+  onChange: (next: Set<string>) => void;
+  onToggleFavorite: (uid: string) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const visible = useMemo(() => {
+    const q = query.trim();
+    return sortTeacherIds(
+      ids.filter((id) => !q || teacherMatches(q, teachers[id], id)),
+      favorites,
+      teachers,
+    );
+  }, [ids, query, teachers, favorites]);
+  const allVisibleSelected = visible.length > 0 && visible.every((id) => selected.has(id));
+  return (
+    <Sheet onClose={onClose}>
+      <div className="flex items-center gap-2 px-3 py-2">
+        <h2 className="flex-1 text-[13px] font-semibold">{tr("Select Teachers")}</h2>
+        <button type="button" onClick={() => onChange(allVisibleSelected ? new Set() : new Set(visible))} className="rounded px-2 py-1 text-xs text-[#0386FF] hover:bg-[#EFF6FF]">
+          {allVisibleSelected ? tr("Clear All") : tr("Select All")}
+        </button>
+        <button type="button" onClick={onClose} aria-label={tr("Close")} className="grid h-7 w-7 place-items-center rounded-full hover:bg-[#F1F5F9]">
+          <X size={18} />
+        </button>
+      </div>
+      <div className="px-3 pb-2">
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={tr("Search by teacher or form...")}
+          className="h-9 w-full rounded-md border border-[#E2E8F0] px-3 text-sm outline-none focus:border-[#0386FF]"
+        />
+      </div>
+      <ul className="min-h-0 flex-1 overflow-y-auto">
+        {visible.map((id) => {
+          const checked = selected.has(id);
+          const fav = favorites.has(id);
+          return (
+            <li key={id} className="flex items-center gap-2 px-3 py-1.5 hover:bg-[#F8FAFC]">
+              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => {
+                    const next = new Set(selected);
+                    if (checked) next.delete(id);
+                    else next.add(id);
+                    onChange(next);
+                  }}
+                  className="h-4 w-4 accent-[#0386FF]"
+                />
+                <span className="min-w-0 flex-1 truncate text-sm">{teachers[id]?.name ?? tr("Unknown")}</span>
+              </label>
+              <button type="button" onClick={() => onToggleFavorite(id)} aria-pressed={fav} aria-label={tr("Add to favorites")} className="grid h-7 w-7 place-items-center rounded-full">
+                <Star size={16} className={fav ? "fill-[#F59E0B] text-[#F59E0B]" : "text-[#CBD5E1]"} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="border-t border-[#E2E8F0] p-3">
+        <button type="button" onClick={onClose} className="h-10 w-full rounded-lg bg-[#0386FF] text-sm font-semibold text-white">
+          {tr("Apply")} ({selected.size} {tr("selected")})
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
+function MonthPicker({ months, current, onPick, onClose }: { months: string[]; current: string | null; onPick: (month: string | null) => void; onClose: () => void }) {
+  const thisMonth = currentYearMonth();
+  return (
+    <Dialog title={tr("Select Month")} onClose={onClose} width="max-w-xs">
+      <ul className="py-1">
+        <li>
+          <button type="button" onClick={() => onPick(null)} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm hover:bg-[#F8FAFC]">
+            <span className="flex-1">{tr("All Time")}</span>
+            {current === null ? <Check size={16} className="text-[#0386FF]" /> : null}
+          </button>
+        </li>
+        {months.map((ym) => (
+          <li key={ym}>
+            <button type="button" onClick={() => onPick(ym)} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm hover:bg-[#F8FAFC]">
+              <span className="flex-1">{monthLabel(ym)}</span>
+              {ym === thisMonth ? <span className="rounded bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#0386FF]">{tr("Current")}</span> : null}
+              {current === ym ? <Check size={16} className="text-[#0386FF]" /> : null}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Dialog>
+  );
+}
+
+function FormPicker({
+  options,
+  titles,
+  selected,
+  onApply,
+  onClose,
+}: {
+  options: string[];
+  titles: Record<string, string>;
+  selected: Set<string>;
+  onApply: (next: Set<string>) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState<Set<string>>(new Set(selected));
+  return (
+    <Dialog
+      title={tr("Filter by form")}
+      onClose={onClose}
+      width="max-w-sm"
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-sm text-[#475569] hover:bg-[#F1F5F9]">
+            {tr("Cancel")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onApply(draft);
+              onClose();
+            }}
+            className="rounded-lg bg-[#0386FF] px-3 py-1.5 text-sm font-semibold text-white"
+          >
+            {tr("Apply")}
+          </button>
+        </>
+      }
+    >
+      <ul className="py-1">
+        <li>
+          <label className="flex cursor-pointer items-center gap-2 px-4 py-2 text-sm hover:bg-[#F8FAFC]">
+            <input type="checkbox" checked={draft.size === 0} onChange={() => setDraft(new Set())} className="h-4 w-4 accent-[#0386FF]" />
+            {tr("All forms")}
+          </label>
+        </li>
+        {options.map((key) => (
+          <li key={key}>
+            <label className="flex cursor-pointer items-center gap-2 px-4 py-2 text-sm hover:bg-[#F8FAFC]">
+              <input
+                type="checkbox"
+                checked={draft.has(key)}
+                onChange={() =>
+                  setDraft((current) => {
+                    const next = new Set(current);
+                    if (next.has(key)) next.delete(key);
+                    else next.add(key);
+                    return next;
+                  })
+                }
+                className="h-4 w-4 accent-[#0386FF]"
+              />
+              <span className="min-w-0 flex-1 truncate">{formKeyTitle(key, titles)}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+    </Dialog>
+  );
+}
+
+function SettingsDialog({ prefs, onClose, onSave }: { prefs: AdminPreferences; onClose: () => void; onSave: (showAllMonths: boolean) => void }) {
+  const [showAll, setShowAll] = useState(prefs.defaultShowAllMonths);
+  return (
+    <Dialog
+      title={tr("Admin Preferences")}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-xs text-[#475569] hover:bg-[#F1F5F9]">
+            {tr("Cancel")}
+          </button>
+          <button type="button" onClick={() => onSave(showAll)} className="rounded-lg bg-[#0386FF] px-4 py-1.5 text-xs font-semibold text-white">
+            {tr("Save")}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-4 p-4">
+        <label className="flex cursor-pointer items-center gap-3">
+          <span className="flex-1 text-sm">{tr("Show All Months by Default")}</span>
+          <input type="checkbox" role="switch" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="h-5 w-5 accent-[#0386FF]" />
+        </label>
+        <div>
+          <p className="text-sm font-semibold">{tr("Favorite Teachers")}</p>
+          <p className="mt-1 text-xs text-[#64748B]">{tr("{count} teacher(s) marked as favorite", { count: prefs.favoriteTeacherIds.length })}</p>
+          <p className="mt-1 text-xs text-[#94A3B8]">{tr("Use the star icon on teacher cards to add favorites")}</p>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function AccessPrompt({ access }: { access: Access }) {
+  const checking = access === "checking";
+  const title = checking
+    ? tr("Checking admin access")
+    : access === "signedOut"
+      ? tr("Admin sign-in required")
+      : access === "notMoved"
+        ? tr("All Submissions")
+        : tr("Access Restricted");
+  const body = checking
+    ? tr("Please wait while we verify your dashboard permissions.")
+    : access === "signedOut"
+      ? tr("Sign in with an administrator account before reviewing form submissions.")
+      : access === "notMoved"
+        ? tr("Open All Submissions from the dashboard menu.")
+        : tr("Your signed-in account does not have administrator permissions for this module.");
+  return (
+    <main className="grid min-h-screen place-items-center bg-[#F8FAFC] px-5 text-[#0F172A]">
+      <section className="w-full max-w-md rounded-2xl border border-black/10 bg-white px-6 py-10 text-center shadow-sm">
+        <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[#EFF6FF] text-[#0386FF]">
+          {checking ? <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#BFDBFE] border-t-[#0386FF]" /> : <Lock size={24} />}
+        </div>
+        <h1 className="mt-4 text-xl font-bold">{title}</h1>
+        <p className="mt-2 text-sm leading-6 text-[#64748B]">{body}</p>
       </section>
     </main>
   );
-}
-
-type TeacherGroup = {
-  teacherId: string;
-  teacherName: string;
-  count: number;
-};
-
-async function loadTeachers() {
-  const teachers: Record<string, TeacherRecord> = {};
-  const queries = [
-    query(collection(db, "users"), where("role", "==", "teacher"), limit(300)),
-    query(collection(db, "users"), where("user_type", "==", "teacher"), limit(300)),
-  ];
-  for (const teacherQuery of queries) {
-    const snap = await getDocs(teacherQuery).catch(() => null);
-    snap?.docs.forEach((docSnap) => {
-      teachers[docSnap.id] = normalizeTeacher(docSnap.id, docSnap.data() as Record<string, unknown>);
-    });
-  }
-  return teachers;
-}
-
-async function loadSubmissions({ yearMonth, showAllMonths }: { yearMonth: string; showAllMonths: boolean }) {
-  const base = collection(db, "form_responses");
-  const responseQuery = showAllMonths
-    ? query(base, orderBy("submittedAt", "desc"), limit(500))
-    : query(base, where("yearMonth", "==", yearMonth), limit(500));
-  const snap = await getDocs(responseQuery);
-  return snap.docs
-    .map((docSnap) => normalizeSubmission(docSnap.id, docSnap.data() as Record<string, unknown>))
-    .sort((a, b) => (b.submittedAt?.getTime() ?? 0) - (a.submittedAt?.getTime() ?? 0));
-}
-
-function normalizeTeacher(id: string, data: Record<string, unknown>): TeacherRecord {
-  const firstName = stringValue(data.first_name ?? data.firstName);
-  const lastName = stringValue(data.last_name ?? data.lastName);
-  const email = stringValue(data.email ?? data["e-mail"]);
-  return {
-    id,
-    name: stringValue(data.displayName ?? data.display_name) || [firstName, lastName].filter(Boolean).join(" ") || email.split("@")[0] || "Unknown",
-    email,
-  };
-}
-
-function normalizeSubmission(id: string, data: Record<string, unknown>): SubmissionRecord {
-  const submittedAt = dateValue(data.submittedAt);
-  return {
-    id,
-    userId: stringValue(data.userId ?? data.user_id ?? data.teacherId ?? data.teacher_id),
-    submitterName: data.public_submission === true ? stringValue(data.submitter_name) : "",
-    formId: stringValue(data.formId ?? data.form_id ?? data.templateId),
-    formTitle: stringValue(data.formTitle ?? data.form_title ?? data.title) || "Untitled Form",
-    status: stringValue(data.status) || "completed",
-    formType: stringValue(data.formType ?? data.form_type),
-    yearMonth: stringValue(data.yearMonth) || (submittedAt ? `${submittedAt.getFullYear()}-${String(submittedAt.getMonth() + 1).padStart(2, "0")}` : null),
-    submittedAt,
-  };
-}
-
-function groupByTeacher(submissions: SubmissionRecord[], teachers: Record<string, TeacherRecord>): TeacherGroup[] {
-  const counts = new Map<string, number>();
-  const submitterNames = new Map<string, string>();
-  submissions.forEach((submission) => {
-    const key = submission.userId || "unknown";
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-    if (submission.submitterName) submitterNames.set(key, submission.submitterName);
-  });
-  return Array.from(counts.entries())
-    .map(([teacherId, count]) => ({
-      teacherId,
-      teacherName: teachers[teacherId]?.name || submitterNames.get(teacherId) || (teacherId === "unknown" ? "Unknown" : teacherId),
-      count,
-    }))
-    .sort((a, b) => a.teacherName.localeCompare(b.teacherName));
-}
-
-function quickStats(submissions: SubmissionRecord[]) {
-  const teacherIds = new Set<string>();
-  let completed = 0;
-  let pending = 0;
-  submissions.forEach((submission) => {
-    if (submission.userId) teacherIds.add(submission.userId);
-    const status = normalizeStatus(submission.status);
-    if (status === "completed") completed += 1;
-    if (status === "pending") pending += 1;
-  });
-  return {
-    total: submissions.length,
-    teachers: teacherIds.size,
-    completed,
-    pending,
-  };
-}
-
-function normalizeStatus(value: string): StatusFilter {
-  const normalized = value.toLowerCase();
-  if (normalized.includes("pending")) return "pending";
-  if (normalized.includes("draft")) return "draft";
-  if (normalized.includes("complete") || normalized === "done") return "completed";
-  return "completed";
-}
-
-function currentYearMonth() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function addMonths(yearMonth: string, delta: number) {
-  const [year, month] = yearMonth.split("-").map(Number);
-  const date = new Date(year, month - 1 + delta, 1);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function formatMonth(yearMonth: string) {
-  const [year, month] = yearMonth.split("-").map(Number);
-  if (!year || !month) return yearMonth;
-  return new Intl.DateTimeFormat("en", { month: "short", year: "numeric" }).format(new Date(year, month - 1, 1));
-}
-
-function dateValue(value: unknown): Date | null {
-  if (value instanceof Timestamp) return value.toDate();
-  if (value instanceof Date) return value;
-  if (typeof value === "string") {
-    const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
-  }
-  if (value && typeof value === "object" && "toDate" in value && typeof value.toDate === "function") {
-    const parsed = value.toDate();
-    return parsed instanceof Date ? parsed : null;
-  }
-  return null;
-}
-
-function stringValue(value: unknown) {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-function initialsFor(user: User | null) {
-  const source = user?.displayName || user?.email || "Administrator";
-  return source
-    .replace(/@.*/, "")
-    .split(/[\s._-]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("") || "AD";
 }

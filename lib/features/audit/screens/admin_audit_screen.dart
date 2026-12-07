@@ -3596,9 +3596,10 @@ class _AdminAuditDetailPanelState extends State<_AdminAuditDetailPanel> {
           onPressed: () {
             Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (_) => AdminAllSubmissionsScreen(
+                builder: (_) => AdminAllSubmissionsEntry(
                   initialTeacherId: audit.oderId,
                   initialYearMonth: audit.yearMonth,
+                  pushed: true,
                 ),
               ),
             );
