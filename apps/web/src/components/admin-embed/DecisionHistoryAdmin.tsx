@@ -1,7 +1,7 @@
 "use client";
 
 import { collection, limit, onSnapshot, orderBy, query } from "firebase/firestore";
-import { CircleUser, ClipboardCheck, Search, Settings, Bot, User } from "lucide-react";
+import { Bot, Check, CircleUser, ClipboardCheck, Search, Settings, User } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { db } from "@/lib/firebase";
 import { getLocale } from "@/lib/localeStore";
@@ -81,8 +81,9 @@ function DecisionHistory() {
                 role="radio"
                 aria-checked={selected}
                 onClick={() => setEntity(filter.value)}
-                className={`rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-sm font-semibold ${selected ? "bg-[#E0E7FF] text-[#3730A3]" : "bg-white text-[#475569] hover:bg-[#F1F5F9]"}`}
+                className={`inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-sm font-semibold ${selected ? "bg-[#E0E7FF] text-[#3730A3]" : "bg-white text-[#475569] hover:bg-[#F1F5F9]"}`}
               >
+                {selected ? <Check size={16} aria-hidden /> : null}
                 {tr(filter.label)}
               </button>
             );

@@ -146,7 +146,7 @@ function SendNotification() {
               ] as const
             ).map(([value, label]) => (
               <label key={value} className="flex cursor-pointer items-center gap-4 px-4 py-3 text-sm hover:bg-[#F9FAFB]">
-                <input type="radio" name="recipientType" className="h-4 w-4 accent-[#3B82F6]" checked={state.recipientType === value} onChange={() => setType(value)} />
+                <input type="radio" name="recipientType" aria-label={tr(label)} className="h-4 w-4 accent-[#3B82F6]" checked={state.recipientType === value} onChange={() => setType(value)} />
                 {tr(label)}
               </label>
             ))}
@@ -185,7 +185,7 @@ function SendNotification() {
           {errors.body ? <p className="mt-1 text-xs text-[#DC2626]">{tr(errors.body)}</p> : null}
 
           <label className="mt-4 flex cursor-pointer items-start gap-4 px-4 py-2">
-            <input type="checkbox" className="mt-1 h-4 w-4 accent-[#3B82F6]" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
+            <input type="checkbox" aria-label={tr("Also Send As Email Notification")} className="mt-1 h-4 w-4 accent-[#3B82F6]" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
             <span>
               <span className="block text-sm">{tr("Also Send As Email Notification")}</span>
               <span className="block text-xs text-[#6B7280]">{tr("Recipients Will Receive Both Push Notification")}</span>
@@ -238,6 +238,7 @@ function SendNotification() {
                           <input
                             type={state.recipientType === "individual" ? "radio" : "checkbox"}
                             name="recipient"
+                            aria-label={`${user.firstName} ${user.lastName}`.trim() || user.email}
                             className="h-4 w-4 accent-[#3B82F6]"
                             checked={checked}
                             onChange={() => setState((s) => ({ ...s, selectedIds: toggleRecipient(s, user.id) }))}
