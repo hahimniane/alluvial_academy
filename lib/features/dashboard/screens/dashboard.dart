@@ -24,7 +24,7 @@ import '../../forms/screens/form_builder.dart';
 import '../../forms/screens/forms_list_screen.dart';
 import '../../settings/screens/test_role_system.dart';
 import '../../settings/screens/firestore_debug_screen.dart';
-import '../../tasks/screens/quick_tasks_screen.dart';
+import '../../tasks/screens/admin_tasks_entry.dart';
 import '../../shift_management/screens/admin_shifts_web_frame.dart';
 import '../../shift_management/screens/available_shifts_screen.dart';
 import '../../shift_management/screens/shift_management_screen.dart';
@@ -327,7 +327,7 @@ class _DashboardPageState extends State<DashboardPage> {
       case 10:
         return const FormsListScreen(); // Allows selecting and editing forms
       case 11:
-        return const QuickTasksScreen();
+        return const AdminTasksEntry();
       case 12:
         return const ZoomScreen();
       case 13:

@@ -1,0 +1,10 @@
+/*
+ * globals.css sets `button, input, select, textarea { font: inherit; }` outside
+ * any cascade layer, so it outranks every Tailwind text-size / font-weight
+ * class on those elements. Inside the Tasks page (and its dialogs), hand them
+ * back to the layered cascade so `text-xs font-semibold` means what it says.
+ */
+.tasks-area :is(button, input, select, textarea),
+[data-task-dialog] :is(button, input, select, textarea) {
+  font: revert-layer;
+}

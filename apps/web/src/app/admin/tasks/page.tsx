@@ -1,7 +1,8 @@
 "use client";
 
-import { TasksAdmin } from "@/components/TasksAdmin";
+import "./tasks.css";
+import { TasksAdminPage } from "@/components/admin-tasks/TasksAdminPage";
 
 export default function TasksPage() {
-  return <TasksAdmin />;
+  return <TasksAdminPage />;
 }
