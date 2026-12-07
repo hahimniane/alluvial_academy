@@ -1,6 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:alluwalacademyadmin/core/services/shift_archive_reader.dart';
-import 'package:alluwalacademyadmin/features/shift_management/enums/shift_enums.dart';
 
 enum LeaderLiveAttendanceState {
   working,
@@ -67,15 +66,17 @@ class LeaderAttendanceSummary {
 class LeaderAttendanceService {
   static const Duration lateTolerance = Duration(minutes: 5);
 
-  /// The `shift_category` values of leader duties: every category except
-  /// teaching. The month read asks Firestore for these only instead of every
-  /// class of the month (about a tenth of the documents); the loop below
-  /// still applies the full rule. Same list as LEADER_SHIFT_CATEGORIES in
-  /// apps/web/src/lib/adminHome.ts.
-  static final List<String> leaderShiftCategories = ShiftCategory.values
-      .where((category) => category != ShiftCategory.teaching)
-      .map((category) => category.name)
-      .toList(growable: false);
+  /// The `shift_category` values of leader duties: every ShiftCategory
+  /// except teaching (shift_management/enums/shift_enums.dart; a test keeps
+  /// the two in step). The month read asks Firestore for these only instead
+  /// of every class of the month (about a tenth of the documents); the loop
+  /// below still applies the full rule. Same list as LEADER_SHIFT_CATEGORIES
+  /// in apps/web/src/lib/adminHome.ts.
+  static const List<String> leaderShiftCategories = [
+    'leadership',
+    'meeting',
+    'training',
+  ];
 
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
