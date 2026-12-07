@@ -49,8 +49,17 @@ const sendAdminNotification = async (data) => {
       throw new functions.https.HttpsError('invalid-argument', 'Recipient type is required');
     }
 
-    if (adminId) {
-      const adminDoc = await admin.firestore().collection('users').doc(adminId).get();
+    // The sender is whoever is signed in, never an id the caller supplies.
+    const callerUid = data && data.auth && data.auth.uid;
+    if (!callerUid) {
+      throw new functions.https.HttpsError('unauthenticated', 'Sign in to send notifications');
+    }
+    if (adminId && adminId !== callerUid) {
+      throw new functions.https.HttpsError('permission-denied', 'Only administrators can send notifications');
+    }
+
+    {
+      const adminDoc = await admin.firestore().collection('users').doc(callerUid).get();
 
       if (!adminDoc.exists) {
         throw new functions.https.HttpsError('permission-denied', 'Admin user not found');
@@ -63,7 +72,7 @@ const sendAdminNotification = async (data) => {
         throw new functions.https.HttpsError('permission-denied', 'Only administrators can send notifications');
       }
 
-      console.log(`Admin ${adminData['e-mail']} (${adminId}) is sending notifications`);
+      console.log(`Admin ${callerUid} is sending notifications`);
     }
 
     let targetUserIds = [];
