@@ -1,7 +1,7 @@
 "use client";
 
-import { NotificationsAdmin } from "@/components/NotificationsAdmin";
+import { SendNotificationAdmin } from "@/components/admin-embed/SendNotificationAdmin";
 
 export default function NotificationsPage() {
-  return <NotificationsAdmin />;
+  return <SendNotificationAdmin />;
 }

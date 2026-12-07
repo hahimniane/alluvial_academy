@@ -30,6 +30,8 @@ import '../../shift_management/screens/available_shifts_screen.dart';
 import '../../shift_management/screens/shift_management_screen.dart';
 import '../../shift_management/screens/teacher_shift_screen.dart';
 import '../../website_management/public_site_cms/public_site_cms_screen.dart';
+import '../../../core/web_cutover/admin_web_cutover.dart';
+import '../../../core/web_cutover/admin_web_page_entry.dart';
 import '../../zoom/screens/zoom_screen.dart';
 import '../../notifications/screens/send_notification_screen.dart';
 import '../../enrollment_management/screens/admin_student_applicants_web_frame.dart';
@@ -301,7 +303,7 @@ class _DashboardPageState extends State<DashboardPage> {
       case 2:
         // Legacy CMS screen removed. Redirect to the unified Public Site CMS
         // so stale navigation state doesn't land on a 404.
-        return const PublicSiteCmsScreen();
+        return _publicSiteCmsEntry();
       case 3:
         // On web the shift schedule is the Next.js screen embedded in this
         // dashboard's content area — the Flutter sidebar and top bar stay.
@@ -335,7 +337,13 @@ class _DashboardPageState extends State<DashboardPage> {
       case 14:
         return const FirestoreDebugScreen();
       case 15:
-        return const SendNotificationScreen();
+        // Web admins named by settings/admin_send_notification_web_cutover get
+        // the Next.js page in this content area; everyone else keeps Flutter.
+        return AdminWebPageEntry(
+          cutoverDocId: AdminWebCutover.sendNotification,
+          webPath: '/admin/notifications/',
+          flutterScreen: (_) => const SendNotificationScreen(),
+        );
       case 16:
         // On web the student applicants screen is the Next.js screen embedded
         // in this dashboard's content area — the Flutter sidebar and top bar
@@ -375,9 +383,15 @@ class _DashboardPageState extends State<DashboardPage> {
       case 27:
         return const SurahPodcastScreen();
       case 28:
-        return const PublicSiteCmsScreen();
+        return _publicSiteCmsEntry();
       case 30:
-        return const CurriculumBooksScreen();
+        // Every role reaches Curriculum Books; only switched-on web admins
+        // get the Next.js page.
+        return AdminWebPageEntry(
+          cutoverDocId: AdminWebCutover.curriculumBooks,
+          webPath: '/admin/curriculum-books/',
+          flutterScreen: (_) => const CurriculumBooksScreen(),
+        );
       case 31:
         // On web Finance is the Next.js area embedded in this dashboard's
         // content area. The native app shows a read-only summary.
@@ -391,7 +405,11 @@ class _DashboardPageState extends State<DashboardPage> {
         // Adult-student invoices: their invoices are keyed by parent_id == own uid.
         return ParentInvoicesScreen(parentId: _currentUserId);
       case 32:
-        return const NoShowAlertsScreen();
+        return AdminWebPageEntry(
+          cutoverDocId: AdminWebCutover.noShowAlerts,
+          webPath: '/admin/no-show-alerts/',
+          flutterScreen: (_) => const NoShowAlertsScreen(),
+        );
       case 33:
         // Adult-student payment history.
         return PaymentHistoryScreen(parentId: _currentUserId);
@@ -402,7 +420,11 @@ class _DashboardPageState extends State<DashboardPage> {
       case 36:
         return const QuizHomeScreen();
       case 37:
-        return const DecisionHistoryScreen();
+        return AdminWebPageEntry(
+          cutoverDocId: AdminWebCutover.decisionHistory,
+          webPath: '/admin/decision-history/',
+          flutterScreen: (_) => const DecisionHistoryScreen(),
+        );
       case 38:
         return const BayanahAdminScreen();
       case 40:
@@ -412,6 +434,15 @@ class _DashboardPageState extends State<DashboardPage> {
         return const SizedBox.shrink();
     }
   }
+
+  /// Public Site CMS (cases 2 and 28). Web admins named by
+  /// settings/admin_public_site_cms_web_cutover get the Next.js page; everyone
+  /// else, including the Circles item that shares index 28, keeps Flutter.
+  Widget _publicSiteCmsEntry() => AdminWebPageEntry(
+        cutoverDocId: AdminWebCutover.publicSiteCms,
+        webPath: '/admin/public-site-cms/',
+        flutterScreen: (_) => const PublicSiteCmsScreen(),
+      );
 
   Widget _getLazyScreen(int index) {
     final existing = _lazyScreensCache[index];
