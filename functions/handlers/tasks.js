@@ -5,6 +5,67 @@ const {onSchedule} = require('firebase-functions/v2/scheduler');
 const {sendTaskAssignmentEmail} = require('../services/email/senders');
 const {createTransporter} = require('../services/email/transporter');
 const {sleep} = require('../services/email/bulk_send');
+const {isAdminUser, hasAdminClaims} = require('../utils/admin_access');
+
+const _esc = (value) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const _isoDate = (value) => {
+  if (!value) return null;
+  if (typeof value.toDate === 'function') return value.toDate().toISOString();
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+
+/**
+ * Who may send a task e-mail. The caller must be signed in and the task must
+ * exist. Emails that follow a write only admins can make (create, edit,
+ * delete — see the tasks rule in firestore.rules) are admin-only; status and
+ * comment emails may also come from the task's creator or assignees.
+ *
+ * Every email is then built from the saved task and the caller's own user
+ * document, never from names or titles the client sends.
+ */
+const _taskCaller = async (request, taskId, {adminOnly = false} = {}) => {
+  const uid = request.auth?.uid;
+  if (!uid) {
+    throw new functions.https.HttpsError('unauthenticated', 'Sign in to send task notifications');
+  }
+  if (!taskId || typeof taskId !== 'string') {
+    throw new functions.https.HttpsError('invalid-argument', 'taskId is required');
+  }
+  const db = admin.firestore();
+  const [taskSnap, userSnap] = await Promise.all([
+    db.collection('tasks').doc(taskId).get(),
+    db.collection('users').doc(uid).get(),
+  ]);
+  if (!taskSnap.exists) {
+    throw new functions.https.HttpsError('not-found', 'Task not found');
+  }
+  const task = taskSnap.data() || {};
+  const user = userSnap.exists ? userSnap.data() || {} : {};
+  const isAdmin =
+    hasAdminClaims(request.auth.token) || isAdminUser(user) || user.is_admin_teacher === true;
+  const rawAssigned = task.assignedTo;
+  const assignedTo = (Array.isArray(rawAssigned) ? rawAssigned : rawAssigned ? [rawAssigned] : []).map(String);
+  const onTask = task.createdBy === uid || assignedTo.includes(uid);
+  if (adminOnly ? !isAdmin : !(isAdmin || onTask)) {
+    throw new functions.https.HttpsError('permission-denied', 'You are not on this task');
+  }
+  const email = user['e-mail'] || user.email || request.auth.token?.email || '';
+  const name = `${user.first_name || ''} ${user.last_name || ''}`.trim() || email || 'Unknown User';
+  return {uid, task, assignedTo, name, email};
+};
+
+const _statusName = (value) => {
+  const s = String(value || '').replace(/^TaskStatus\./, '');
+  return /^[A-Za-z_]{1,20}$/.test(s) ? s : '';
+};
 
 const updateAssignedTaskStatus = async (request) => {
   const uid = request.auth?.uid;
@@ -51,32 +112,25 @@ const updateAssignedTaskStatus = async (request) => {
   });
 };
 
-const sendTaskAssignmentNotification = async (data) => {
+const sendTaskAssignmentNotification = async (request) => {
   console.log('--- TASK ASSIGNMENT NOTIFICATION ---');
-  console.log('Raw data received:', data);
-  console.log('Data type:', typeof data);
-  console.log('Data keys:', data ? Object.keys(data) : 'data is null/undefined');
+  const {taskId, assignedUserIds} = request.data || {};
+  if (!Array.isArray(assignedUserIds) || assignedUserIds.length === 0) {
+    throw new functions.https.HttpsError(
+      'invalid-argument',
+      'assignedUserIds must be a non-empty array.'
+    );
+  }
+  const caller = await _taskCaller(request, taskId, {adminOnly: true});
+  if (assignedUserIds.some((id) => !caller.assignedTo.includes(String(id)))) {
+    throw new functions.https.HttpsError('permission-denied', 'Only people on the task can be notified');
+  }
+  const taskTitle = caller.task.title || 'Untitled Task';
+  const taskDescription = caller.task.description || '';
+  const dueDate = _isoDate(caller.task.dueDate);
+  const assignedByName = caller.name;
 
   try {
-    const {taskId, taskTitle, taskDescription, dueDate, assignedUserIds, assignedByName} =
-      data.data || {};
-
-    console.log('Extracted fields:', {
-      taskId,
-      taskTitle,
-      taskDescription,
-      dueDate,
-      assignedUserIds,
-      assignedByName,
-    });
-
-    if (!taskId || !taskTitle || !Array.isArray(assignedUserIds) || assignedUserIds.length === 0) {
-      console.error('Invalid or missing fields:', {taskId, taskTitle, assignedUserIds});
-      throw new functions.https.HttpsError(
-        'invalid-argument',
-        'Missing or invalid required fields: taskId, taskTitle, or assignedUserIds must be a non-empty array.'
-      );
-    }
 
     console.log(`Processing task assignment notification for task: ${taskTitle}`);
     console.log(`Assigned to ${assignedUserIds.length} users`);
@@ -160,27 +214,27 @@ const sendTaskAssignmentNotification = async (data) => {
 
 const sendTaskStatusUpdateNotification = async (request) => {
   console.log('--- TASK STATUS UPDATE NOTIFICATION ---');
+  const {taskId} = request.data || {};
+  const newStatus = _statusName(request.data?.newStatus);
+  const oldStatus = _statusName(request.data?.oldStatus);
+  if (!newStatus) {
+    throw new functions.https.HttpsError('invalid-argument', 'newStatus is required');
+  }
+  const caller = await _taskCaller(request, taskId);
+  const createdBy = caller.task.createdBy;
+  const taskTitle = caller.task.title || 'Untitled Task';
+  const updatedByName = caller.name;
+  if (!createdBy) {
+    return {success: false, message: 'Task has no creator'};
+  }
 
   try {
-    const {taskId, taskTitle, oldStatus, newStatus, updatedByName, createdBy} = request.data || {};
-
-    if (!taskId || !taskTitle || !newStatus || !createdBy) {
-      throw new functions.https.HttpsError(
-        'invalid-argument',
-        'Missing required fields: taskId, taskTitle, newStatus, and createdBy are required.'
-      );
-    }
-
     const db = admin.firestore();
 
     let assignedByEmail;
     let assignedByName;
 
-    if (createdBy === 'test-creator-id') {
-      assignedByEmail = 'hassimiou.niane@maine.edu';
-      assignedByName = 'Test Creator';
-      console.log('Using test data for task status update notification');
-    } else {
+    {
       const creatorDoc = await db.collection('users').doc(createdBy).get();
       if (!creatorDoc.exists) {
         console.log(`Task creator ${createdBy} not found in database`);
@@ -262,9 +316,9 @@ const sendTaskStatusUpdateNotification = async (request) => {
           <div class="content">
             <div class="task-info">
               <h2>📋 Task Details</h2>
-              <p><strong>Task:</strong> ${taskTitle}</p>
-              <p><strong>Task ID:</strong> ${taskId}</p>
-              <p><strong>Updated by:</strong> ${updatedByName || 'Unknown User'}</p>
+              <p><strong>Task:</strong> ${_esc(taskTitle)}</p>
+              <p><strong>Task ID:</strong> ${_esc(taskId)}</p>
+              <p><strong>Updated by:</strong> ${_esc(updatedByName)}</p>
               <p><strong>Updated:</strong> ${new Date().toLocaleString()}</p>
             </div>
             
@@ -389,14 +443,14 @@ const getTaskCommentEmailTemplate = (data) => {
             
             <div class="content">
                 <div class="comment-card">
-                    <div class="comment-author">${commentAuthor} commented:</div>
-                    <div class="comment-text">"${commentText}"</div>
+                    <div class="comment-author">${_esc(commentAuthor)} commented:</div>
+                    <div class="comment-text">"${_esc(commentText)}"</div>
                     <div class="comment-date">🕒 ${formattedCommentDate}</div>
                 </div>
 
                 <div class="task-info">
-                    <div class="task-title">📋 ${taskTitle}</div>
-                    ${taskDescription ? `<div class="task-description">${taskDescription}</div>` : ''}
+                    <div class="task-title">📋 ${_esc(taskTitle)}</div>
+                    ${taskDescription ? `<div class="task-description">${_esc(taskDescription)}</div>` : ''}
                     
                     <div class="task-meta">
                         <span class="badge priority">🔥 ${taskPriority} Priority</span>
@@ -468,22 +522,18 @@ const processTaskCommentEmailTrigger = onDocumentCreated('mail/{emailId}', async
 });
 
 const sendTaskCommentNotification = async (request) => {
+  const {taskId, commentAuthorId, commentText, commentDate} = request.data || {};
+  if (!commentText || typeof commentText !== 'string') {
+    throw new functions.https.HttpsError('invalid-argument', 'commentText is required');
+  }
+  const caller = await _taskCaller(request, taskId);
+  if (commentAuthorId && commentAuthorId !== caller.uid) {
+    throw new functions.https.HttpsError('permission-denied', 'You can only send your own comments');
+  }
+  const commentAuthorName = caller.name;
+
   try {
-    const {taskId, commentAuthorId, commentAuthorName, commentText, commentDate} = request.data || {};
-
-    if (!taskId || !commentAuthorId || !commentAuthorName || !commentText) {
-      throw new functions.https.HttpsError(
-        'invalid-argument',
-        'Missing required fields: taskId, commentAuthorId, commentAuthorName, commentText'
-      );
-    }
-
-    const taskSnap = await admin.firestore().collection('tasks').doc(taskId).get();
-    if (!taskSnap.exists) {
-      throw new functions.https.HttpsError('not-found', 'Task not found');
-    }
-
-    const task = taskSnap.data();
+    const {task} = caller;
     const createdBy = task.createdBy;
     const assignedToRaw = task.assignedTo;
     const assignedTo = Array.isArray(assignedToRaw) ? assignedToRaw : assignedToRaw ? [assignedToRaw] : [];
@@ -568,7 +618,7 @@ const sendTaskCommentNotification = async (request) => {
       taskTitle: task.title || 'Untitled Task',
       taskDescription: task.description || '',
       commentAuthor: commentAuthorName,
-      commentText,
+      commentText: commentText.slice(0, 5000),
       taskDueDate: toIsoString(task.dueDate),
       taskPriority: mapPriority(task.priority),
       taskStatus: mapStatus(task.status),
@@ -598,15 +648,13 @@ const sendTaskCommentNotification = async (request) => {
 
 const sendTaskDeletionNotification = async (request) => {
   console.log('--- TASK DELETION NOTIFICATION ---');
+  const caller = await _taskCaller(request, (request.data || {}).taskId, {adminOnly: true});
+  const taskTitle = caller.task.title || 'Untitled Task';
+  const taskDescription = caller.task.description || '';
+  const deletedByName = caller.name;
+  const deletedByEmail = caller.email;
+  const deletedAt = null;
   try {
-    const {taskId, taskTitle, taskDescription, deletedByName, deletedByEmail, deletedAt} = request.data || {};
-
-    if (!taskId || !taskTitle || !deletedByName) {
-      throw new functions.https.HttpsError(
-        'invalid-argument',
-        'Missing required fields: taskId, taskTitle, deletedByName'
-      );
-    }
 
     // Get all admins
     const adminsSnapshot = await admin.firestore()
@@ -656,9 +704,9 @@ const sendTaskDeletionNotification = async (request) => {
             <p>A task has been deleted from the system.</p>
             
             <div class="info-box">
-              <p><strong>Task:</strong> ${taskTitle}</p>
-              <p><strong>Description:</strong> ${taskDescription || 'No description'}</p>
-              <p><strong>Deleted By:</strong> ${deletedByName} (${deletedByEmail})</p>
+              <p><strong>Task:</strong> ${_esc(taskTitle)}</p>
+              <p><strong>Description:</strong> ${_esc(taskDescription || 'No description')}</p>
+              <p><strong>Deleted By:</strong> ${_esc(deletedByName)} (${_esc(deletedByEmail)})</p>
               <p><strong>Time:</strong> ${formattedDate}</p>
             </div>
 
@@ -682,15 +730,24 @@ const sendTaskDeletionNotification = async (request) => {
 
 const sendTaskEditNotification = async (request) => {
   console.log('--- TASK EDIT NOTIFICATION ---');
+  const {taskId, changes: rawChanges} = request.data || {};
+  if (!rawChanges || typeof rawChanges !== 'object') {
+    throw new functions.https.HttpsError('invalid-argument', 'changes is required');
+  }
+  const caller = await _taskCaller(request, taskId, {adminOnly: true});
+  const changes = {};
+  for (const field of ['title', 'description', 'dueDate', 'assignedTo']) {
+    const v = rawChanges[field];
+    if (v && typeof v === 'object') changes[field] = {old: v.old, new: v.new};
+  }
+  if (Object.keys(changes).length === 0) {
+    throw new functions.https.HttpsError('invalid-argument', 'changes is required');
+  }
+  const taskTitle = caller.task.title || 'Untitled Task';
+  const editedByName = caller.name;
+  const editedByEmail = caller.email;
+  const editedAt = null;
   try {
-    const {taskId, taskTitle, changes, editedByName, editedByEmail, editedAt} = request.data || {};
-
-    if (!taskId || !changes || !editedByName) {
-      throw new functions.https.HttpsError(
-        'invalid-argument',
-        'Missing required fields'
-      );
-    }
 
     // Get all admins
     const adminsSnapshot = await admin.firestore()
@@ -731,10 +788,10 @@ const sendTaskEditNotification = async (request) => {
 
       changesHtml += `
         <div style="margin-bottom: 15px; border-bottom: 1px solid #eee; padding-bottom: 10px;">
-          <strong>${fieldName}:</strong><br>
-          <span style="color: #ef4444; text-decoration: line-through;">${oldVal}</span> 
+          <strong>${_esc(fieldName)}:</strong><br>
+          <span style="color: #ef4444; text-decoration: line-through;">${_esc(oldVal)}</span> 
           <span style="color: #6b7280;">→</span> 
-          <span style="color: #10b981; font-weight: bold;">${newVal}</span>
+          <span style="color: #10b981; font-weight: bold;">${_esc(newVal)}</span>
         </div>
       `;
     }
@@ -766,8 +823,8 @@ const sendTaskEditNotification = async (request) => {
             <p>A task has been modified.</p>
             
             <div class="info-box">
-              <p><strong>Task:</strong> ${taskTitle}</p>
-              <p><strong>Edited By:</strong> ${editedByName} (${editedByEmail})</p>
+              <p><strong>Task:</strong> ${_esc(taskTitle)}</p>
+              <p><strong>Edited By:</strong> ${_esc(editedByName)} (${_esc(editedByEmail)})</p>
               <p><strong>Time:</strong> ${formattedDate}</p>
             </div>
 
