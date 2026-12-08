@@ -495,13 +495,13 @@ const sendTaskAssignmentEmail = async (
           <h1>Alluwal Education Hub</h1>
         </div>
         <div class="content">
-          <p>Hi ${assigneeName},</p>
-          <p>You have been assigned a new task by <strong>${assignedByName}</strong>.</p>
+          <p>Hi ${_escapeHtml(assigneeName)},</p>
+          <p>You have been assigned a new task by <strong>${_escapeHtml(assignedByName)}</strong>.</p>
 
           <div class="task-card">
-            <div class="task-title">${taskTitle}</div>
+            <div class="task-title">${_escapeHtml(taskTitle)}</div>
             <p class="task-detail"><strong>Description:</strong> ${
-              taskDescription || 'No description provided.'
+              _escapeHtml(taskDescription || 'No description provided.')
             }</p>
             <p class="task-detail"><strong>Due Date:</strong> ${formattedDueDate}</p>
           </div>
