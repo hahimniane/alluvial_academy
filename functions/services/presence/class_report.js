@@ -80,6 +80,22 @@ function buildClassSummary({
   const absences = whoElseWasThere(events, buildAbsences(events, { classEnd }));
   const people = summariseAbsences(absences, { minSeconds });
 
+  // Everyone the bot saw in the room, so a week can say "dropped in 2 of 20
+  // classes" rather than counting only the classes that went wrong.
+  const attendees = [];
+  const attendeeIndex = new Map();
+  for (const event of events) {
+    const known = attendeeIndex.get(event.uid);
+    if (known) {
+      known.role = known.role || event.role || null;
+      known.name = known.name || event.name || null;
+      continue;
+    }
+    const entry = {uid: event.uid, role: event.role || null, name: event.name || null};
+    attendeeIndex.set(event.uid, entry);
+    attendees.push(entry);
+  }
+
   const teacherId = String(shiftData.teacher_id || shiftData.teacherId || '').trim() || null;
   const teacher = people.find((person) => person.uid === teacherId) || null;
 
@@ -111,6 +127,7 @@ function buildClassSummary({
     shift_end_ms: toMs(shiftData.shift_end || shiftData.shiftEnd),
     min_absence_seconds: minSeconds,
     events_considered: events.length,
+    attendees,
     people,
     // Lifted out so a week's worth can be totalled without opening every class.
     teacher_drops: teacher ? teacher.counted.drops : 0,

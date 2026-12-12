@@ -26,6 +26,14 @@ const {
  */
 const DEFAULT_MIN_ABSENCE_SECONDS = 30;
 
+/**
+ * Leaving in the last few minutes of a lesson is the lesson ending, not a drop.
+ * People rarely wait for the exact minute, so without this almost every class
+ * showed somebody who "dropped and never came back" a minute before the end.
+ * Leaving earlier than this, without coming back, still counts in full.
+ */
+const LEFT_AT_END_SECONDS = 5 * 60;
+
 const _emptyTally = () => ({ drops: 0, secondsLost: 0, longestSeconds: 0, neverReturned: 0 });
 
 /**
@@ -35,8 +43,14 @@ const _emptyTally = () => ({ drops: 0, secondsLost: 0, longestSeconds: 0, neverR
  * and did not come back. That is the most serious kind, so it always counts;
  * measuring it against a minimum would silently drop the worst cases.
  */
+const _leftAtTheEnd = (absence) =>
+  absence.returned === false &&
+  Number.isFinite(absence.seconds) &&
+  absence.seconds <= LEFT_AT_END_SECONDS;
+
 const _isReportable = (absence, minSeconds) =>
-  absence.seconds === null || absence.seconds >= minSeconds;
+  !_leftAtTheEnd(absence) &&
+  (absence.seconds === null || absence.seconds >= minSeconds);
 
 const _add = (tally, absence) => {
   tally.drops += 1;
@@ -137,14 +151,44 @@ const _occasionFrom = (summary, person) => ({
   spells: Array.isArray(person.spells) ? person.spells : [],
 });
 
+/**
+ * Everybody who was in a class, not only those who dropped out of it.
+ *
+ * `people` lists only those with an absence, so counting classes from it alone
+ * made "2 of 2 classes" out of a teacher who taught twenty and dropped in two.
+ * Older summaries have no `attendees`; for those the class's own teacher still
+ * counts, since the teacher is the one a report is mostly about.
+ */
+const _attendeesOf = (summary) => {
+  const seen = new Map();
+  const add = (uid, role, name) => {
+    const id = String(uid || '').trim();
+    if (!id) return;
+    const prior = seen.get(id) || {uid: id, role: null, name: null};
+    seen.set(id, {uid: id, role: prior.role || role || null, name: prior.name || name || null});
+  };
+  for (const a of summary.attendees || []) add(a.uid, a.role, a.name);
+  for (const p of summary.people || []) add(p.uid, p.role, p.name);
+  if (!Array.isArray(summary.attendees)) add(summary.teacher_id, 'teacher', summary.teacher_name);
+  return [...seen.values()];
+};
+
 /** Roll per-class summaries into a week or a month, per person. */
 function rollUp(classSummaries) {
   const byUid = new Map();
 
   for (const summary of classSummaries) {
-    for (const person of summary.people || []) {
-      const uid = String(person.uid || '').trim();
-      if (!uid) continue;
+    const peopleByUid = new Map(
+      (summary.people || []).map((p) => [String(p.uid || '').trim(), p]),
+    );
+    for (const attendee of _attendeesOf(summary)) {
+      const uid = attendee.uid;
+      const person = peopleByUid.get(uid) || {
+        ...attendee,
+        counted: _emptyTally(),
+        byCause: {},
+        spells: [],
+      };
       if (!byUid.has(uid)) {
         byUid.set(uid, {
           uid,
@@ -194,6 +238,7 @@ function rollUp(classSummaries) {
 
 module.exports = {
   DEFAULT_MIN_ABSENCE_SECONDS,
+  LEFT_AT_END_SECONDS,
   summariseAbsences,
   rollUp,
 };
