@@ -30,7 +30,7 @@ const clone = (value) => {
 };
 
 const docsOf = (name) => [...(stores[name] || new Map()).entries()]
-  .map(([id, data]) => ({ id, exists: true, data: () => clone(data) }));
+  .map(([id, data]) => ({ id, exists: true, data: () => clone(data), ref: makeDocRef(name, id) }));
 
 const makeDocRef = (collectionName, id) => ({
   id,
@@ -43,6 +43,7 @@ const makeDocRef = (collectionName, id) => ({
     const previous = options?.merge === true ? stores[collectionName].get(id) || {} : {};
     stores[collectionName].set(id, { ...previous, ...clone(data) });
   },
+  delete: async () => { stores[collectionName]?.delete(id); },
   collection: (sub) => makeCollectionRef(`${collectionName}/${id}/${sub}`),
 });
 
@@ -78,7 +79,10 @@ const mockFirestore = jest.fn(() => ({
     const writes = [];
     return {
       set: (ref, data, options) => writes.push({ ref, data, options }),
-      commit: async () => { for (const w of writes) await w.ref.set(w.data, w.options); },
+      delete: (ref) => writes.push({ ref, remove: true }),
+      commit: async () => {
+        for (const w of writes) await (w.remove ? w.ref.delete() : w.ref.set(w.data, w.options));
+      },
     };
   },
 }));
@@ -89,7 +93,7 @@ mockFirestore.FieldPath = { documentId: () => '__name__' };
 jest.mock('firebase-admin', () => ({ firestore: mockFirestore }));
 
 const handlers = require('../handlers/presence_reports');
-const { summariseFinishedClasses, startOfWeek, periodKey } = handlers.__test__;
+const { summariseFinishedClasses, buildPeriodReports, startOfWeek, periodKey } = handlers.__test__;
 
 const NOW = new Date('2026-09-16T15:00:00Z');
 const ago = (minutes) => new Date(NOW.getTime() - minutes * 60 * 1000);
@@ -324,5 +328,39 @@ describe('the period a reader is actually looking at', () => {
     expect(keyFor('weekly', '2026-09-17T15:00:00Z')).toBe(monday);
     expect(keyFor('weekly', '2026-09-20T23:59:00Z')).toBe(monday);
     expect(keyFor('weekly', '2026-09-21T00:00:00Z')).not.toBe(monday);
+  });
+});
+
+describe('rebuilding a week', () => {
+  test('counts every class a teacher was in, ignores leaving at the end, and clears old rows', async () => {
+    // Two classes; the teacher drops for real in one and leaves 2 minutes early in the other.
+    addShift('shift_1', { endedMinutesAgo: 300 });
+    addEvent('shift_1', 'arrived', 'teacher_1', ago(360));
+    addEvent('shift_1', 'arrived', 'student_1', ago(360));
+    addEvent('shift_1', 'departed', 'teacher_1', ago(340));
+    addEvent('shift_1', 'arrived', 'teacher_1', ago(337));
+    addShift('shift_2', { endedMinutesAgo: 60 });
+    addEvent('shift_2', 'arrived', 'teacher_1', ago(120));
+    addEvent('shift_2', 'arrived', 'student_1', ago(120));
+    addEvent('shift_2', 'departed', 'teacher_1', ago(62));
+    addEvent('shift_2', 'departed', 'student_1', ago(61));
+    await summariseFinishedClasses({ now: NOW });
+
+    const periodStart = startOfWeek(NOW);
+    const periodEnd = new Date(periodStart.getTime() + 7 * 86400000);
+    const key = periodKey('weekly', periodStart);
+    stores.presence_period_reports = new Map([[`ghost_${key}`, {
+      uid: 'ghost', role: 'teacher', period_type: 'weekly',
+      period_start: makeTimestamp(periodStart), counted: { drops: 9 },
+    }]]);
+
+    await buildPeriodReports({ periodType: 'weekly', periodStart, periodEnd });
+
+    const teacher = stores.presence_period_reports.get(`teacher_1_${key}`);
+    expect(teacher).toMatchObject({ classes: 2, classes_with_a_drop: 1 });
+    expect(teacher.counted).toMatchObject({ drops: 1, neverReturned: 0, secondsLost: 180 });
+    const student = stores.presence_period_reports.get(`student_1_${key}`);
+    expect(student).toMatchObject({ classes: 2, classes_with_a_drop: 0 });
+    expect(stores.presence_period_reports.has(`ghost_${key}`)).toBe(false);
   });
 });

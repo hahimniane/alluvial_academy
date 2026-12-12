@@ -158,6 +158,20 @@ const buildPeriodReports = async ({ periodType, periodStart, periodEnd }) => {
   }
   if (pending > 0) await batch.commit();
 
+  // A rebuild replaces the period: a row left from an earlier count, for
+  // somebody who no longer appears in it, would keep showing the old figure.
+  const kept = new Set(people.map((person) => `${person.uid}_${key}`));
+  const existing = await db.collection(PERIOD_REPORTS)
+    .where('period_type', '==', periodType)
+    .where('period_start', '==', admin.firestore.Timestamp.fromDate(periodStart))
+    .get();
+  const stale = existing.docs.filter((doc) => !kept.has(doc.id));
+  for (let i = 0; i < stale.length; i += 400) {
+    const clear = db.batch();
+    stale.slice(i, i + 400).forEach((doc) => clear.delete(doc.ref));
+    await clear.commit();
+  }
+
   console.log(`[presence] ${periodType} report ${key}: ${people.length} people over ${summaries.length} classes.`);
   return { people: people.length, classes: summaries.length };
 };
