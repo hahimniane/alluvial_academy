@@ -190,6 +190,44 @@ describe('shift_templates helpers', () => {
       }
     });
 
+    test('skips a finished class whatever completion status it carries', () => {
+      for (const status of ['fullyCompleted', 'partiallyCompleted', 'inProgress']) {
+        expect(t._shouldSkipRegenerationForExistingShift({status})).toBe('terminal_state');
+      }
+    });
+
+    test('skips a class handed to a substitute (the Nov 6 case)', () => {
+      // What the Reassign button writes: no admin_modified flag, only these.
+      const reassigned = {
+        status: 'scheduled',
+        teacher_id: 'substitute',
+        original_teacher_id: 'template_teacher',
+        reassigned_at: global.createMockTimestamp(new Date()),
+      };
+      expect(t._shouldSkipRegenerationForExistingShift(reassigned)).toBe('reassigned');
+      expect(t._shouldSkipRegenerationForExistingShift({status: 'scheduled', reassigned_by: 'admin'})).toBe('reassigned');
+      expect(
+        t._shouldSkipRegenerationForExistingShift({status: 'scheduled', shift_trade_from_teacher_id: 'a'}),
+      ).toBe('reassigned');
+    });
+
+    test('a covered class that was completed stays with the teacher who taught it', () => {
+      const covered = {
+        status: 'fullyCompleted',
+        teacher_id: 'substitute',
+        original_teacher_id: 'template_teacher',
+      };
+      expect(t._shouldSkipRegenerationForExistingShift(covered)).not.toBeNull();
+    });
+
+    test('never rewrites a class that has already started, even if still marked scheduled', () => {
+      const now = Date.parse('2026-11-07T00:01:37Z');
+      const started = {status: 'scheduled', shift_start: global.createMockTimestamp(new Date('2026-11-06T23:00:00Z'))};
+      const upcoming = {status: 'scheduled', shift_start: global.createMockTimestamp(new Date('2026-11-07T23:00:00Z'))};
+      expect(t._shouldSkipRegenerationForExistingShift(started, {now})).toBe('already_started');
+      expect(t._shouldSkipRegenerationForExistingShift(upcoming, {now})).toBeNull();
+    });
+
     test('teacher_modified takes precedence over admin_modified and status', () => {
       expect(
         t._shouldSkipRegenerationForExistingShift({
