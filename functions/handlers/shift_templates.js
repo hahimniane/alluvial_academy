@@ -230,7 +230,7 @@ const _hasConflictingShift = async ({teacherId, shiftStartUtc, shiftEndUtc, igno
 
 // Returns a skip reason when an existing generated shift must be left
 // untouched by regeneration, or null when it's safe to overwrite/recreate.
-const _shouldSkipRegenerationForExistingShift = (existingData) => {
+const _shouldSkipRegenerationForExistingShift = (existingData, {now = Date.now()} = {}) => {
   if (!existingData) return null;
   if (existingData.teacher_modified || existingData.teacher_modified_at) {
     return 'teacher_modified';
@@ -244,12 +244,37 @@ const _shouldSkipRegenerationForExistingShift = (existingData) => {
   if (existingData.is_published === true || existingData.claimed_via_shift_trade === true) {
     return 'shift_trade';
   }
+  // Handed to a substitute (the Reassign button records who it came from).
+  // Rewriting it would put the original teacher back on a class somebody
+  // else taught, and the substitute's clock-in would then belong to nobody.
+  if (
+    existingData.original_teacher_id ||
+    existingData.reassigned_at ||
+    existingData.reassigned_by ||
+    existingData.shift_trade_from_teacher_id
+  ) {
+    return 'reassigned';
+  }
   const status = (existingData.status || '').toString().trim().toLowerCase();
   if (status === 'deleted') {
     return 'deleted';
   }
-  if (['completed', 'cancelled', 'active', 'missed'].includes(status)) {
+  if ([
+    'completed',
+    'fullycompleted',
+    'partiallycompleted',
+    'inprogress',
+    'cancelled',
+    'active',
+    'missed',
+  ].includes(status)) {
     return 'terminal_state';
+  }
+  // A class that has already started is a record of what happened, whatever
+  // its status says: the template only ever describes classes still to come.
+  const start = _toJsDate(existingData.shift_start);
+  if (start && start.getTime() <= now) {
+    return 'already_started';
   }
   return null;
 };
@@ -521,7 +546,12 @@ const _generateShiftsForTemplate = async ({templateId, template: rawTemplate}) =
         skippedDeleted += 1;
         continue;
       }
-      if (skipReason === 'terminal_state') {
+      if (skipReason === 'reassigned') {
+        console.log(`[shift_templates] Skipping shift ${generatedShiftId}: taught by a substitute`);
+        skippedTeacherModified += 1;
+        continue;
+      }
+      if (skipReason) {
         skippedTerminalState += 1;
         continue;
       }
