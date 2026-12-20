@@ -3,6 +3,8 @@
 /// and are chosen by a conditional import on `dart.library.html`.
 void redirectToWebApp(String path) {}
 
+void redirectToAdminWebApp() {}
+
 void redirectToStudentWebApp() {}
 
 void redirectToTeacherWebApp() {}

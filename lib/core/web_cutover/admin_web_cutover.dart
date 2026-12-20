@@ -74,6 +74,9 @@ class AdminWebCutover {
   /// Classes (dashboard case 12; teachers and students reach it too).
   static const String zoom = 'admin_zoom_web_cutover';
 
+  /// The console itself: menu, top bar and account menu (/admin/).
+  static const String shell = 'admin_shell_web_cutover';
+
   static final Map<String, bool> _cache = {};
 
   /// Whether [adminId] gets the Next.js page behind [docId] on this device.

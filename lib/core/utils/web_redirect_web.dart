@@ -15,6 +15,9 @@ void redirectToWebApp(String path) {
 /// The Next.js student dashboard.
 void redirectToStudentWebApp() => redirectToWebApp('/student/');
 
+/// The Next.js admin console.
+void redirectToAdminWebApp() => redirectToWebApp('/admin/');
+
 /// The Next.js teacher console.
 void redirectToTeacherWebApp() => redirectToWebApp('/teacher/');
 

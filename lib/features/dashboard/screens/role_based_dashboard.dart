@@ -18,6 +18,8 @@ import 'package:alluwalacademyadmin/core/utils/post_sign_out.dart';
 import 'package:alluwalacademyadmin/core/services/teacher_web_cutover.dart';
 import 'package:alluwalacademyadmin/core/services/join_link_service.dart';
 import 'package:alluwalacademyadmin/core/services/parent_web_cutover.dart';
+import 'package:alluwalacademyadmin/core/web_cutover/admin_pane.dart';
+import 'package:alluwalacademyadmin/core/web_cutover/admin_web_cutover.dart';
 import 'package:alluwalacademyadmin/core/utils/web_redirect_stub.dart'
     if (dart.library.html) 'package:alluwalacademyadmin/core/utils/web_redirect_web.dart';
 
@@ -333,12 +335,21 @@ class _RoleBasedDashboardState extends State<RoleBasedDashboard>
     switch (normalizedRole) {
       case 'admin':
       case 'super_admin':
-        AppLogger.debug('=== Returning AdminDashboard ===');
-        return DashboardPage(
+        // Admins named by settings/admin_shell_web_cutover use the Next.js
+        // console at /admin/. It opens this app again in a frame for the
+        // screens that are still Flutter; there only the screen is drawn.
+        if (isAdminPane) {
+          return DashboardPage(
+            key: ValueKey('pane_$normalizedRole'),
+            activeRole: normalizedRole,
+            pane: true,
+          );
+        }
+        return _AdminDashboardOrWebRedirect(
           key: ValueKey('dashboard_$normalizedRole'),
-          activeRole: normalizedRole,
-          onRoleChanged: (_) => _onRoleChanged(),
-        ); // Full admin dashboard
+          role: normalizedRole,
+          onRoleChanged: _onRoleChanged,
+        );
       case 'teacher':
         // Teachers are moving to the Next.js console at /teacher/, in stages:
         // settings/teacher_web_cutover names who goes now. Anyone not in scope
@@ -747,6 +758,56 @@ class _TeacherDashboardOrWebRedirectState
     }
     return DashboardPage(
       activeRole: 'teacher',
+      onRoleChanged: (_) => widget.onRoleChanged(),
+    );
+  }
+}
+
+/// Admins move to the Next.js console at /admin/ in stages:
+/// settings/admin_shell_web_cutover names who goes. Anyone not named, and
+/// anyone who arrived through a class link (opened from here), keeps the
+/// Flutter dashboard.
+class _AdminDashboardOrWebRedirect extends StatefulWidget {
+  final String role;
+  final VoidCallback onRoleChanged;
+
+  const _AdminDashboardOrWebRedirect({
+    super.key,
+    required this.role,
+    required this.onRoleChanged,
+  });
+
+  @override
+  State<_AdminDashboardOrWebRedirect> createState() =>
+      _AdminDashboardOrWebRedirectState();
+}
+
+class _AdminDashboardOrWebRedirectState
+    extends State<_AdminDashboardOrWebRedirect> {
+  bool? _useWeb;
+
+  @override
+  void initState() {
+    super.initState();
+    _decide();
+  }
+
+  Future<void> _decide() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final useWeb = !JoinLinkService.openedFromClassLink &&
+        await AdminWebCutover.shouldUseWebPage(AdminWebCutover.shell, uid);
+    if (!mounted) return;
+    if (useWeb) redirectToAdminWebApp();
+    setState(() => _useWeb = useWeb);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_useWeb != false) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    return DashboardPage(
+      activeRole: widget.role,
       onRoleChanged: (_) => widget.onRoleChanged(),
     );
   }

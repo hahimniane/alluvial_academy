@@ -16,6 +16,36 @@
   -->
   <base href="$FLUTTER_BASE_HREF">
 
+  <script>
+    /*
+     * Keep the saved sign-in where the rest of the site reads it.
+     *
+     * The session lives in localStorage, shared with the Next.js pages. The
+     * Flutter auth plugin starts with IndexedDB preferred, so it moves the
+     * session there and deletes the shared copy until main.dart moves it back.
+     * Every other open page, and the admin console framing this app, sees that
+     * as a sign-out. When the session is already in localStorage, report that
+     * one IndexedDB database as unavailable so it is used in place.
+     */
+    (function () {
+      try {
+        var saved = Object.keys(localStorage).some(function (key) {
+          return key.indexOf('firebase:authUser:') === 0;
+        });
+        if (!saved || !window.IDBFactory) return;
+        var open = IDBFactory.prototype.open;
+        IDBFactory.prototype.open = function (name) {
+          if (name === 'firebaseLocalStorageDb') {
+            throw new DOMException('The session is in localStorage', 'InvalidStateError');
+          }
+          return open.apply(this, arguments);
+        };
+      } catch (e) {
+        // Storage is blocked; the plugin falls back on its own.
+      }
+    })();
+  </script>
+
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
