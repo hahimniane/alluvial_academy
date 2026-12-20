@@ -292,7 +292,8 @@ class _TeacherProfileScreenState extends State<TeacherProfileScreen> {
                           } on FirebaseAuthException catch (e) {
                             setDialogState(() => isLoading = false);
                             String errorMessage = l10n.failedToChangePassword;
-                            if (e.code == 'wrong-password') {
+                            if (e.code == 'wrong-password' ||
+                                e.code == 'invalid-credential') {
                               errorMessage = l10n.incorrectCurrentPassword;
                             } else if (e.code == 'weak-password') {
                               errorMessage = l10n.passwordTooWeak;

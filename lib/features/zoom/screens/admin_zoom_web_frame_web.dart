@@ -6,6 +6,7 @@ import 'dart:ui_web' as ui_web;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:alluwalacademyadmin/core/web_cutover/embedded_page_view_web.dart';
 
 import '../../../core/models/employee_model.dart';
 import '../../livekit/services/video_call_service.dart';
@@ -183,10 +184,6 @@ class _AdminZoomWebFrameState extends State<AdminZoomWebFrame> {
 
   @override
   Widget build(BuildContext context) {
-    // A Flutter dialog, picker or class drawn over the page must get the
-    // clicks, not the iframe under it.
-    final onTop = ModalRoute.isCurrentOf(context) ?? true;
-    _iframe.style.pointerEvents = onTop ? '' : 'none';
-    return HtmlElementView(viewType: _viewType);
+    return EmbeddedPageView(viewType: _viewType);
   }
 }

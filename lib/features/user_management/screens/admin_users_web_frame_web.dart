@@ -4,6 +4,7 @@ import 'dart:html' as html;
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/material.dart';
+import 'package:alluwalacademyadmin/core/web_cutover/embedded_page_view_web.dart';
 
 /// Embeds the Next.js Users page (`/admin/users/?embed=1`) inside the Flutter
 /// web app's content area, so admins keep their own Flutter sidebar and top
@@ -33,6 +34,6 @@ class _AdminUsersWebFrameState extends State<AdminUsersWebFrame> {
 
   @override
   Widget build(BuildContext context) {
-    return HtmlElementView(viewType: _viewType);
+    return EmbeddedPageView(viewType: _viewType);
   }
 }

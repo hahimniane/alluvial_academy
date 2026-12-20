@@ -5,6 +5,7 @@ import 'dart:html' as html;
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/material.dart';
+import 'package:alluwalacademyadmin/core/web_cutover/embedded_page_view_web.dart';
 
 import '../utils/admin_home_web_messages.dart';
 
@@ -61,6 +62,6 @@ class _AdminHomeWebFrameState extends State<AdminHomeWebFrame> {
 
   @override
   Widget build(BuildContext context) {
-    return HtmlElementView(viewType: _viewType);
+    return EmbeddedPageView(viewType: _viewType);
   }
 }

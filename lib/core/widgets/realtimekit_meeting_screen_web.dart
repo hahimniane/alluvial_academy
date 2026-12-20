@@ -4,6 +4,7 @@ import 'dart:html' as html;
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/material.dart';
+import 'package:alluwalacademyadmin/core/web_cutover/embedded_page_view_web.dart';
 
 class RealtimeKitMeetingScreen extends StatefulWidget {
   final String authToken;
@@ -55,7 +56,7 @@ class _RealtimeKitMeetingScreenState extends State<RealtimeKitMeetingScreen> {
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
       ),
-      body: HtmlElementView(viewType: _viewType),
+      body: EmbeddedPageView(viewType: _viewType),
     );
   }
 }

@@ -33,6 +33,7 @@ import '../../website_management/public_site_cms/public_site_cms_screen.dart';
 import '../../../core/web_cutover/admin_web_cutover.dart';
 import '../../../core/web_cutover/admin_web_page_entry.dart';
 import '../../../core/web_cutover/admin_web_page_frame.dart';
+import '../../../core/web_cutover/embedded_page_cover.dart';
 import '../../zoom/screens/admin_zoom_entry.dart';
 import '../../notifications/screens/send_notification_screen.dart';
 import '../../enrollment_management/screens/admin_student_applicants_web_frame.dart';
@@ -163,6 +164,7 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void initState() {
     super.initState();
+    shellDrawerOpen.value = false;
     _loadUserData();
     _loadSidebarState();
     _checkAuditNotifications();
@@ -1141,6 +1143,7 @@ class _DashboardPageState extends State<DashboardPage> {
       String errorMessage;
       switch (e.code) {
         case 'wrong-password':
+        case 'invalid-credential':
           errorMessage = 'Current password is incorrect.';
           break;
         case 'weak-password':
@@ -1382,6 +1385,7 @@ class _DashboardPageState extends State<DashboardPage> {
       String errorMessage;
       switch (e.code) {
         case 'wrong-password':
+        case 'invalid-credential':
           errorMessage = 'Incorrect password.';
           break;
         case 'requires-recent-login':
@@ -1433,6 +1437,8 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   Widget build(BuildContext context) {
     final isMobile = MediaQuery.of(context).size.width < 800;
+    // Widening the window removes an open drawer without reporting it closed.
+    if (!isMobile) shellDrawerOpen.value = false;
 
     return Shortcuts(
       shortcuts: <ShortcutActivator, Intent>{
@@ -1456,6 +1462,7 @@ class _DashboardPageState extends State<DashboardPage> {
           backgroundColor: Colors.grey.shade100,
           appBar: _buildAppBar(isMobile: isMobile),
           drawer: isMobile ? _buildMobileDrawer() : null,
+          onDrawerChanged: (open) => shellDrawerOpen.value = open,
           body: _buildBody(),
         ),
       ),

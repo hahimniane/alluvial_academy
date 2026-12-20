@@ -1456,7 +1456,8 @@ class _MobileSettingsScreenState extends State<MobileSettingsScreen> {
                             }
                           } on FirebaseAuthException catch (e) {
                             setDialogState(() => saving = false);
-                            final msg = e.code == 'wrong-password'
+                            final msg = e.code == 'wrong-password' ||
+                                    e.code == 'invalid-credential'
                                 ? 'Current password is incorrect.'
                                 : e.code == 'weak-password'
                                     ? 'New password is too weak.'
