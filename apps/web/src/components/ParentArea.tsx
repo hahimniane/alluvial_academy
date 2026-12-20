@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { onAuthStateChanged, signOut } from "firebase/auth";
-import { collection, doc, getDocFromServer, getDocs, limit, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
+import { collection, doc, getDocFromServer, getDocs, limit, query, where } from "firebase/firestore";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BookMarked,
@@ -40,11 +40,11 @@ import { ConfirmDialog, type ConfirmRequest } from "@/components/ConfirmDialog";
 import { FlutterRedirect } from "@/components/FlutterRedirect";
 import { adoptRemoteLocale, useLocale } from "@/lib/i18n";
 import { allRolesOf } from "@/lib/roles";
+import { usePresenceHeartbeat } from "@/lib/usePresenceHeartbeat";
 import { clearParentSession, cachedParentSession, patchCachedParentSession, resolveParentSession, type ParentSession } from "@/lib/parentSession";
 import {
   PARENT_SIDEBAR_SECTIONS,
   PARENT_WEB_SCREENS,
-  PRESENCE_INTERVAL_MS,
   SIDEBAR_PREFS_KEY,
   SIDEBAR_RAIL_KEY,
   activeParentItemId,
@@ -52,7 +52,6 @@ import {
   autoCollapseForSection,
   filterSidebar,
   parseSidebarPreferences,
-  presenceWriteDue,
   reorderSections,
   roleColor,
   roleDisplayName,
@@ -821,45 +820,6 @@ function hexAlpha(hex: string, alpha: number) {
 }
 
 // ─── Background behaviour ──────────────────────────────────────────────────
-
-/**
- * A-011: mark the parent online every minute while the area is open, and
- * offline when the tab is hidden or closed — the presence-only update the
- * Flutter dashboard makes, with the same 20-second floor between writes.
- * Chat shows these as the online dot.
- */
-function usePresenceHeartbeat(uid: string) {
-  useEffect(() => {
-    if (!uid) return;
-    let last: number | null = null;
-    let timer: number | null = null;
-    const write = (online: boolean) => {
-      const now = Date.now();
-      if (!presenceWriteDue(last, now)) return;
-      last = now;
-      void updateDoc(doc(db, "users", uid), { is_online: online, last_seen: serverTimestamp() }).catch(() => {});
-    };
-    const start = () => {
-      if (timer !== null) window.clearInterval(timer);
-      write(true);
-      timer = window.setInterval(() => write(true), PRESENCE_INTERVAL_MS);
-    };
-    const stop = () => {
-      if (timer !== null) window.clearInterval(timer);
-      timer = null;
-      write(false);
-    };
-    const onVisibility = () => (document.visibilityState === "visible" ? start() : stop());
-    start();
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("pagehide", stop);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("pagehide", stop);
-      stop();
-    };
-  }, [uid]);
-}
 
 /**
  * A-024: re-read the account every 30 seconds. If it loses a role the chips

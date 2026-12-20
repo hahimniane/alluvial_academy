@@ -1,4 +1,6 @@
 // ignore_for_file: library_private_types_in_public_api
+import 'dart:async';
+
 import 'admin_home_entry.dart';
 import '../../chat/screens/chat_page.dart';
 import '../../forms/screens/form_screen.dart';
@@ -30,6 +32,7 @@ import '../../shift_management/screens/available_shifts_screen.dart';
 import '../../shift_management/screens/shift_management_screen.dart';
 import '../../shift_management/screens/teacher_shift_screen.dart';
 import '../../website_management/public_site_cms/public_site_cms_screen.dart';
+import '../../../core/web_cutover/admin_pane.dart';
 import '../../../core/web_cutover/admin_web_cutover.dart';
 import '../../../core/web_cutover/admin_web_page_entry.dart';
 import '../../../core/web_cutover/admin_web_page_frame.dart';
@@ -88,10 +91,15 @@ class DashboardPage extends StatefulWidget {
   final ValueChanged<String>? onRoleChanged;
   final String? activeRole;
 
+  /// Shows one screen at a time with no menu or top bar, as asked by the
+  /// Next.js admin console around this app (see admin_pane.dart).
+  final bool pane;
+
   const DashboardPage({
     super.key,
     this.onRoleChanged,
     this.activeRole,
+    this.pane = false,
   });
 
   @override
@@ -168,11 +176,70 @@ class _DashboardPageState extends State<DashboardPage> {
     _loadUserData();
     _loadSidebarState();
     _checkAuditNotifications();
+    if (widget.pane) {
+      // No screen until the console names one, so the admin home (which the
+      // console shows itself) is not loaded a second time here.
+      _selectedIndex = _noScreen;
+      _shellMessages = adminShellMessages.listen(_onShellMessage);
+    }
     if (!kIsWeb) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         NotificationService().processPendingNavigation();
       });
     }
+  }
+
+  static const int _noScreen = -1;
+  StreamSubscription<Object?>? _shellMessages;
+
+  /// The screen on top that the console asked for, by its token.
+  String? _shellRouteToken;
+
+  void _onShellMessage(Object? raw) {
+    final command = AdminPaneCommand.parse(raw);
+    if (command == null || !mounted) return;
+    final index = command.screenIndex;
+    // Coming back to the screen that is already here keeps what was open on it.
+    if (index != null &&
+        index == _selectedIndex &&
+        index != 22 && // Submit Form always opens fresh.
+        _shellRouteToken == null) {
+      return;
+    }
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    switch (command.type) {
+      case AdminPaneCommandType.show:
+        if (index != null && (index != _selectedIndex || index == 22)) {
+          _onItemTapped(index);
+        }
+      case AdminPaneCommandType.openTeacherAudit:
+        _openForShell(AdminAuditEntry(
+          pushed: true,
+          initialTeacherId: command.teacherId,
+          initialYearMonth: command.yearMonth,
+        ), command.token);
+      case AdminPaneCommandType.openProfile:
+        _openForShell(const TeacherProfileScreen(), command.token);
+      case AdminPaneCommandType.openSettings:
+        _openForShell(const MobileSettingsScreen(), command.token);
+    }
+  }
+
+  /// Opens [screen] over the pane and tells the console when it is left.
+  void _openForShell(Widget screen, String token) {
+    _shellRouteToken = token;
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => screen))
+        .then((_) {
+      if (_shellRouteToken == token) _shellRouteToken = null;
+      tellAdminShell('closed', token: token);
+    });
+  }
+
+  @override
+  void dispose() {
+    _shellMessages?.cancel();
+    super.dispose();
   }
 
   @override
@@ -201,7 +268,8 @@ class _DashboardPageState extends State<DashboardPage> {
           role,
           isAdultStudent: data?['is_adult_student'] == true,
         );
-        final nextSelectedIndex = allowedIndexes.contains(_selectedIndex)
+        final nextSelectedIndex = widget.pane ||
+                allowedIndexes.contains(_selectedIndex)
             ? _selectedIndex
             : _defaultScreenIndexForRole(role);
         setState(() {
@@ -215,6 +283,8 @@ class _DashboardPageState extends State<DashboardPage> {
             _lazyScreensCache.clear();
           }
         });
+        // Only now can a screen be opened: the role decides which are allowed.
+        if (widget.pane && prevRole == null) tellAdminShell('ready');
       }
     } catch (e) {
       AppLogger.error('Error loading user data: $e');
@@ -1436,6 +1506,14 @@ class _DashboardPageState extends State<DashboardPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.pane) {
+      return Scaffold(
+        backgroundColor: Colors.grey.shade100,
+        body: ScrollNotificationObserver(
+          child: SelectionArea(child: _buildLazyIndexedStack()),
+        ),
+      );
+    }
     final isMobile = MediaQuery.of(context).size.width < 800;
     // Widening the window removes an open drawer without reporting it closed.
     if (!isMobile) shellDrawerOpen.value = false;

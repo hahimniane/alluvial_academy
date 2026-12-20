@@ -1,5 +1,6 @@
 import type { User } from "firebase/auth";
 import { collection, doc, getDoc, getDocs, limit, query, where } from "firebase/firestore";
+import { ADMIN_SHELL_DOC, adminShellAllows, isAdminRole } from "@/lib/adminShell";
 import { db } from "@/lib/firebase";
 import { teacherUsesWebConsole } from "@/lib/teacherCutover";
 import { activeRoleOf } from "@/lib/roles";
@@ -51,8 +52,12 @@ export async function dashboardPathForUser(user: User) {
   ) {
     return "/parent/";
   }
-  // Students and teachers use the ported Next.js dashboards. Admins, parents
-  // and everyone else stay on the Flutter app at /app/ — they are already
+  // An admin opening as admin goes to the console once
+  // settings/admin_shell_web_cutover names them; in teacher mode they use the
+  // Flutter dashboard at /app/.
+  if (isAdminRole(activeRoleOf(data, storedActiveRole())) && (await usesAdminConsole(user.uid))) return "/admin/";
+  // Students and teachers use the ported Next.js dashboards. Everyone else
+  // stays on the Flutter app at /app/ — they are already
   // authenticated by the time this runs, so /app/ (not its login) is correct.
   // A student who is also an admin is routed to Flutter with that role.
   const studentOnly =
@@ -67,6 +72,16 @@ export async function dashboardPathForUser(user: User) {
   const teacherOnly = roles.has("teacher") && !roles.has("admin") && !roles.has("super_admin");
   if (teacherOnly && (await teacherUsesWebConsole(user.uid))) return "/teacher/";
   return "/app/";
+}
+
+/** Never throws: an unreadable switch means "not moved". */
+async function usesAdminConsole(uid: string): Promise<boolean> {
+  try {
+    const snap = await getDoc(doc(db, "settings", ADMIN_SHELL_DOC));
+    return adminShellAllows(snap.exists() ? snap.data() : null, uid);
+  } catch {
+    return false;
+  }
 }
 
 export async function getCurrentUserRecord(user: User): Promise<UserRecord | null> {

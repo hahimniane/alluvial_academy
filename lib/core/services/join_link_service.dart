@@ -12,6 +12,9 @@ class JoinLinkService {
   static bool _consumed = false;
   static bool _guestConsumed = false;
 
+  /// Whether this page was opened from a class link, even once it was used.
+  static bool get openedFromClassLink => _pendingShiftId != null;
+
   static void initFromUri(Uri uri) {
     if (!kIsWeb) return;
 

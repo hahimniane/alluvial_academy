@@ -5,6 +5,7 @@ import 'dart:html' as html;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:alluwalacademyadmin/core/web_cutover/admin_pane.dart';
 import 'package:alluwalacademyadmin/core/services/join_link_service.dart';
 import 'package:alluwalacademyadmin/l10n/app_localizations.dart';
 
@@ -68,7 +69,9 @@ class _ZoomMeetingScreenState extends State<ZoomMeetingScreen> {
       'password': widget.password,
       'displayName': widget.displayName,
       'customerKey': widget.customerKey,
-      'returnUrl': JoinLinkService.removeJoinParameters(Uri.base).toString(),
+      'returnUrl': isAdminPane
+          ? Uri.base.resolve('/admin/?screen=zoom').toString()
+          : JoinLinkService.removeJoinParameters(Uri.base).toString(),
       'embedded': '0',
       'connectingText': l10n.connectingToClass,
       'loadErrorText': l10n.zoomUnableToLoadMeeting,
@@ -170,6 +173,11 @@ class _ZoomMeetingScreenState extends State<ZoomMeetingScreen> {
   void _openZoomClassroom() {
     final url = _meetingPageUrl;
     if (url == null || url.isEmpty) return;
+    if (isAdminPane) {
+      // The class takes the whole window, not the console's frame.
+      html.window.top?.location.href = Uri.base.resolve(url).toString();
+      return;
+    }
     html.window.location.assign(url);
   }
 
