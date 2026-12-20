@@ -15725,6 +15725,21 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String auditMonthNotOver(String date) {
+    return 'Ce mois est encore en cours. L\'audit pourra être soumis et approuvé à partir du $date, heure de New York.';
+  }
+
+  @override
+  String get auditRefreshFailed =>
+      'Les derniers cours n\'ont pas pu être chargés, rien n\'a été enregistré. Veuillez réessayer.';
+
+  @override
+  String auditNumbersChanged(
+      String oldHours, String oldPay, String newHours, String newPay) {
+    return 'Pas encore approuvé : les derniers cours ont fait passer cet audit de $oldHours h ($oldPay \$) à $newHours h ($newPay \$). Vérifiez-le, puis approuvez.';
+  }
+
+  @override
   String get auditMakeupEvaluationFooterHint =>
       'L’envoi de l’évaluation coach reste bloqué tant qu’un rattrapage n’est pas approuvé ou refusé (onglet Formulaires).';
 

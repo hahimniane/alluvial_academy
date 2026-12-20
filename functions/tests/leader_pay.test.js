@@ -65,6 +65,15 @@ describe('approveLeaderPay', () => {
     expect(deps.assertMonthOpen).toHaveBeenCalledWith(deps.db, '2026-10');
   });
 
+  test('cannot approve before the month ends in New York', async () => {
+    const deps = makeDeps(seed());
+    deps.now = () => new Date('2026-11-01T03:59:59Z');
+    await expect(approve(deps, 'lead_1_2026-10')).rejects.toMatchObject({code: 'failed-precondition'});
+    expect(deps.db.store.admin_audits['lead_1_2026-10'].leaderPayStatus).toBeUndefined();
+    deps.now = () => new Date('2026-11-01T04:00:00Z');
+    expect(await approve(deps, 'lead_1_2026-10')).toEqual({approved: true, net: 375});
+  });
+
   test('cannot approve without a pay for the month', async () => {
     const deps = makeDeps(seed());
     await expect(approve(deps, 'lead_2_2026-10')).rejects.toMatchObject({code: 'failed-precondition'});

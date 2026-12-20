@@ -5765,6 +5765,9 @@
       }
     }
   },
+  "auditMonthNotOver": "Ce mois est encore en cours. L'audit pourra être soumis et approuvé à partir du {date}, heure de New York.",
+  "auditRefreshFailed": "Les derniers cours n'ont pas pu être chargés, rien n'a été enregistré. Veuillez réessayer.",
+  "auditNumbersChanged": "Pas encore approuvé : les derniers cours ont fait passer cet audit de {oldHours} h ({oldPay} $) à {newHours} h ({newPay} $). Vérifiez-le, puis approuvez.",
   "auditMakeupEvaluationFooterHint": "L’envoi de l’évaluation coach reste bloqué tant qu’un rattrapage n’est pas approuvé ou refusé (onglet Formulaires).",
   "auditMakeupOpenTeachingFormsTab": "Ouvrir Formulaires",
   "realtimeKitProviderSubtitle": "Utilisé pour les cours planifiés",

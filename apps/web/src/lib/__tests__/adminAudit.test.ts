@@ -12,6 +12,8 @@ import {
   approveCheck,
   auditDateLabel,
   auditDetailedMessage,
+  auditMonthIsOver,
+  auditMonthOpeningDay,
   auditNotificationBody,
   auditStatusOf,
   ceoFieldsWrite,
@@ -285,4 +287,12 @@ test("detailed message: snapshot totals, N/A without a payment summary", () => {
   assert.ok(withPay.includes("5) Advance payment deduction: -$10.00"));
   assert.ok(withPay.includes("6) Final amount: $-20.00"));
   assert.equal(penaltyDisplay("fr", "late_clock_in", ""), "Retard au pointage");
+});
+
+test("an audit month closes when the next one starts in New York", () => {
+  assert.equal(auditMonthIsOver("2026-12", new Date("2027-01-01T04:59:59Z")), false);
+  assert.equal(auditMonthIsOver("2026-12", new Date("2027-01-01T05:00:00Z")), true);
+  assert.equal(auditMonthIsOver("2026-11", new Date("2026-12-20T12:00:00Z")), true);
+  assert.equal(auditMonthIsOver("", new Date("2026-12-20T12:00:00Z")), true);
+  assert.deepEqual(auditMonthOpeningDay("2026-12"), new Date(2027, 0, 1));
 });

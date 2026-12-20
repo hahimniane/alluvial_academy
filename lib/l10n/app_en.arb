@@ -6532,6 +6532,11 @@
       }
     }
   },
+  "auditMonthNotOver": "This month is still running. The audit can be submitted and approved from {date}, New York time.",
+  "@auditMonthNotOver": {"placeholders": {"date": {"type": "String"}}},
+  "auditRefreshFailed": "The latest classes could not be loaded, so nothing was saved. Please try again.",
+  "auditNumbersChanged": "Not approved yet: the latest classes changed this audit from {oldHours} h (${oldPay}) to {newHours} h (${newPay}). Check it, then approve.",
+  "@auditNumbersChanged": {"placeholders": {"oldHours": {"type": "String"}, "oldPay": {"type": "String"}, "newHours": {"type": "String"}, "newPay": {"type": "String"}}},
   "auditMakeupEvaluationFooterHint": "Coach evaluation submit stays disabled until every missed-class makeup is approved or rejected (Teaching forms tab).",
   "auditMakeupOpenTeachingFormsTab": "Open Teaching forms",
   "realtimeKitProviderSubtitle": "Used for scheduled classes",

@@ -100,6 +100,8 @@ export type TeacherAudit = AuditPayInput & {
   teacherAcknowledgedAt: Date | null;
   discussionChatId: string | null;
   lastUpdated: Date | null;
+  /** When hours and pay were last calculated (reviews and chat also move lastUpdated). */
+  metricsComputedAt: Date | null;
   changeLog: Data[];
 };
 
@@ -178,6 +180,7 @@ export function parseTeacherAudit(data: Data, docId: string): TeacherAudit {
     teacherAcknowledgedAt: timestampToDate(data.teacherAcknowledgedAt),
     discussionChatId: data.discussionChatId === null || data.discussionChatId === undefined ? null : String(data.discussionChatId),
     lastUpdated: timestampToDate(data.lastUpdated),
+    metricsComputedAt: timestampToDate(data.metricsComputedAt),
     changeLog: maps(data.changeLog),
   };
 }
@@ -860,4 +863,18 @@ export function auditDetailedMessage(audit: TeacherAudit, lang: Lang): string {
   }
   lines.push(`- ${m.impact}: ${signedMoney(impact)}`, `5) ${m.advance}: -$${fixed(advance)}`, `6) ${m.final}: $${fixed(finalAmount)}`, "", m.reviewReply);
   return lines.join("\n");
+}
+
+/** Dart AuditMonth.isOver: an audit closes once the next month starts in New York. */
+export function auditMonthIsOver(yearMonth: string, now: Date = new Date()): boolean {
+  if (!/^\d{4}-\d{2}$/.test(yearMonth)) return true;
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit" }).formatToParts(now);
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}` > yearMonth;
+}
+
+/** First day of the month after it, as a plain calendar day. */
+export function auditMonthOpeningDay(yearMonth: string): Date {
+  const [year, month] = yearMonth.split("-").map(Number);
+  return new Date(year, month, 1);
 }

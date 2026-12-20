@@ -1,3 +1,5 @@
+import 'package:alluwalacademyadmin/features/audit/widgets/audit_month_notice.dart';
+import 'package:alluwalacademyadmin/core/audit/audit_month.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -143,7 +145,14 @@ class _AuditEvaluationTabState extends State<AuditEvaluationTab> {
             color: Colors.white,
             border: Border(top: BorderSide(color: _border)),
           ),
-          child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!AuditMonth.isOver(widget.audit.yearMonth)) ...[
+                AuditMonthNotice(yearMonth: widget.audit.yearMonth),
+                const SizedBox(height: 10),
+              ],
+              Row(
             children: [
               Text(
                 'Overall: $totalScore / $maxScore',
@@ -153,6 +162,7 @@ class _AuditEvaluationTabState extends State<AuditEvaluationTab> {
               const Spacer(),
               ElevatedButton(
                 onPressed: (_isSubmitting ||
+                        !AuditMonth.isOver(widget.audit.yearMonth) ||
                         widget.audit.pendingMakeupAdminDecisionsCount > 0)
                     ? null
                     : _submit,
@@ -164,6 +174,8 @@ class _AuditEvaluationTabState extends State<AuditEvaluationTab> {
                       )
                     : Text(l10n.performanceEvaluation),
               ),
+            ],
+          ),
             ],
           ),
         ),
@@ -557,11 +569,12 @@ class _AuditEvaluationTabState extends State<AuditEvaluationTab> {
         .map((f) => f.copyWith(
             outcome: _outcomeControllers[f.id]?.text.trim() ?? f.outcome))
         .toList();
-    final ok = await TeacherAuditService.updateAuditFactors(
+    final result = await TeacherAuditService.updateAuditFactors(
       auditId: widget.audit.id,
       factors: updatedFactors,
       coachPaymentAdjustmentLines: _coachLines,
     );
+    final ok = result == AuditSubmitResult.submitted;
     var advanceOk = true;
     if (ok) {
       advanceOk = await TeacherAuditService.syncAuditAdvancePayments(
@@ -598,8 +611,15 @@ class _AuditEvaluationTabState extends State<AuditEvaluationTab> {
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-          content: Text('Failed to submit evaluation'),
+      SnackBar(
+          content: Text(auditSubmitProblem(
+                l10n,
+                widget.audit.yearMonth,
+                AuditReviewOutcome(result),
+                fallback: 'Failed to submit evaluation',
+                pendingMakeups: pending,
+              ) ??
+              ''),
           backgroundColor: Colors.red),
     );
   }

@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { convertTimeSlot, parseTimeString, zoneAbbreviation } from "../timeZoneConvert.ts";
 
-test("a New York window is shown in the teacher's own hours", () => {
+test("a New York window is shown in the teacher's own hours", (t) => {
+  // The conversion uses today's offset, so pin today to a September day.
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-09-15T12:00:00Z") });
   // Conakry is GMT+0 all year; New York is UTC-4 in September.
   assert.equal(convertTimeSlot("10:00 AM - 11:00 AM", "America/New_York", "Africa/Conakry"), "2:00 PM - 3:00 PM");
   // Casablanca is UTC+1 in September.

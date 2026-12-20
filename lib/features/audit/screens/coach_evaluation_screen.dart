@@ -1,3 +1,5 @@
+import 'package:alluwalacademyadmin/core/audit/audit_month.dart';
+import 'package:alluwalacademyadmin/features/audit/widgets/audit_month_notice.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -137,11 +139,28 @@ class _CoachEvaluationScreenState extends State<CoachEvaluationScreen> {
         );
       }
 
-      await TeacherAuditService.updateAuditFactors(
+      final result = await TeacherAuditService.updateAuditFactors(
         auditId: widget.audit.id,
         factors: _factors,
         coachPaymentAdjustmentLines: _coachLines,
       );
+      if (result != AuditSubmitResult.submitted) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(auditSubmitProblem(
+                  loc,
+                  widget.audit.yearMonth,
+                  AuditReviewOutcome(result),
+                  fallback: loc.errorE,
+                  pendingMakeups: pending,
+                ) ??
+                ''),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
       await TeacherAuditService.syncAuditAdvancePayments(
         auditId: widget.audit.id,
         advances: _advanceDraft,
@@ -245,6 +264,11 @@ class _CoachEvaluationScreenState extends State<CoachEvaluationScreen> {
                     ],
                   ),
                 ),
+                if (!AuditMonth.isOver(widget.audit.yearMonth))
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                    child: AuditMonthNotice(yearMonth: widget.audit.yearMonth),
+                  ),
                 _buildStickyFooter(),
               ],
             ),
@@ -803,6 +827,7 @@ class _CoachEvaluationScreenState extends State<CoachEvaluationScreen> {
           const SizedBox(width: 16),
           ElevatedButton(
             onPressed: (_isSubmitting ||
+                    !AuditMonth.isOver(widget.audit.yearMonth) ||
                     widget.audit.pendingMakeupAdminDecisionsCount > 0)
                 ? null
                 : _submitEvaluation,

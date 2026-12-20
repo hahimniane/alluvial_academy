@@ -233,6 +233,11 @@ class TeacherAuditFull {
 
   // Metadata
   final DateTime lastUpdated;
+
+  /// When hours and pay were last calculated. [lastUpdated] also moves when
+  /// someone saves a review or opens the chat, so it says nothing about how
+  /// complete the numbers are. Null on audits calculated before it existed.
+  final DateTime? metricsComputedAt;
   final DateTime? periodStart;
   final DateTime? periodEnd;
 
@@ -297,6 +302,7 @@ class TeacherAuditFull {
     required this.overallScore,
     required this.performanceTier,
     required this.lastUpdated,
+    this.metricsComputedAt,
     this.periodStart,
     this.periodEnd,
   });
@@ -366,6 +372,8 @@ class TeacherAuditFull {
         'overallScore': overallScore,
         'performanceTier': performanceTier,
         'lastUpdated': Timestamp.fromDate(lastUpdated),
+        if (metricsComputedAt != null)
+          'metricsComputedAt': Timestamp.fromDate(metricsComputedAt!),
         'periodStart':
             periodStart != null ? Timestamp.fromDate(periodStart!) : null,
         'periodEnd': periodEnd != null ? Timestamp.fromDate(periodEnd!) : null,
@@ -500,6 +508,7 @@ class TeacherAuditFull {
       performanceTier: data['performanceTier'] ?? 'needsImprovement',
       lastUpdated:
           (data['lastUpdated'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      metricsComputedAt: (data['metricsComputedAt'] as Timestamp?)?.toDate(),
       periodStart: (data['periodStart'] as Timestamp?)?.toDate(),
       periodEnd: (data['periodEnd'] as Timestamp?)?.toDate(),
     );
