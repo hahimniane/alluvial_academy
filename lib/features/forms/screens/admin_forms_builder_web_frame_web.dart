@@ -5,6 +5,7 @@ import 'dart:html' as html;
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/material.dart';
+import 'package:alluwalacademyadmin/core/web_cutover/embedded_page_view_web.dart';
 
 /// Embeds the Next.js Forms page (`/admin/form-builder/?embed=1`) inside the
 /// Flutter web app. Same origin, so the signed-in Firebase session carries
@@ -91,6 +92,6 @@ class _AdminFormsBuilderWebFrameState extends State<AdminFormsBuilderWebFrame> {
 
   @override
   Widget build(BuildContext context) {
-    return HtmlElementView(viewType: _viewType);
+    return EmbeddedPageView(viewType: _viewType);
   }
 }

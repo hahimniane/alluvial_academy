@@ -5,6 +5,7 @@ import 'dart:html' as html;
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/material.dart';
+import 'package:alluwalacademyadmin/core/web_cutover/embedded_page_view_web.dart';
 
 import '../../audit/screens/admin_audit_entry.dart';
 
@@ -99,6 +100,6 @@ class _AdminAllSubmissionsWebFrameState
 
   @override
   Widget build(BuildContext context) {
-    return HtmlElementView(viewType: _viewType);
+    return EmbeddedPageView(viewType: _viewType);
   }
 }

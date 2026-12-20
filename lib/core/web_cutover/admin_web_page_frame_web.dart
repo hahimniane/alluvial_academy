@@ -6,6 +6,8 @@ import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/material.dart';
 
+import 'embedded_page_view_web.dart';
+
 import 'admin_web_screens.dart';
 
 /// Embeds a Next.js admin page (`<path>?embed=1`) inside the Flutter web app's
@@ -89,6 +91,6 @@ class _AdminWebPageFrameState extends State<AdminWebPageFrame> {
 
   @override
   Widget build(BuildContext context) {
-    return HtmlElementView(viewType: _viewType);
+    return EmbeddedPageView(viewType: _viewType);
   }
 }
