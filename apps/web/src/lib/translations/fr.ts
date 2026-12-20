@@ -2311,6 +2311,8 @@ export const FR: Record<string, string> = {
   "Reopen": "Rouvrir",
   "Reopen the pay to change these amounts.": "Rouvrez le salaire pour modifier ces montants.",
   "Resolve dispute": "Traiter la contestation",
+  "This month is still running. Pay can be approved from {date}, New York time.": "Ce mois est encore en cours. Le salaire pourra être approuvé à partir du {date}, heure de New York.",
+  "Generated up to: {date}": "Généré jusqu'au : {date}",
   "Review": "Révision",
   "Review Mode": "Mode révision",
   "Save notes": "Enregistrer les notes",

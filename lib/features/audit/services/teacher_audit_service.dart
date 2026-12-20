@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'dart:async';
 import '../../chat/services/chat_service.dart';
 import '../../../core/audit/audit_assignment_metrics.dart';
+import '../../../core/audit/audit_month.dart';
 import '../../../core/constants/penalty_reasons.dart';
 import '../models/teacher_audit_full.dart';
 import 'audit_message_composer.dart';
@@ -21,6 +22,45 @@ import '../../../core/services/teacher_metrics_service.dart';
 import '../../../core/services/settings_service.dart';
 import '../../../l10n/app_localizations_en.dart';
 
+
+enum _MetricsRefresh { done, nothingToCompute, failed }
+
+/// What happened when an evaluation or an approval was submitted.
+enum AuditSubmitResult {
+  submitted,
+  monthNotOver,
+  makeupsPending,
+  refreshFailed,
+  numbersChanged,
+  failed,
+}
+
+/// Hours and pay before and after the recalculation that precedes an approval.
+class AuditNumbersChange {
+  final double oldHours;
+  final double newHours;
+  final double oldPay;
+  final double newPay;
+
+  const AuditNumbersChange({
+    required this.oldHours,
+    required this.newHours,
+    required this.oldPay,
+    required this.newPay,
+  });
+
+  /// Whether the admin would see a different number on the page.
+  bool get isVisible =>
+      oldHours.toStringAsFixed(2) != newHours.toStringAsFixed(2) ||
+      oldPay.toStringAsFixed(2) != newPay.toStringAsFixed(2);
+}
+
+class AuditReviewOutcome {
+  final AuditSubmitResult result;
+  final AuditNumbersChange? change;
+
+  const AuditReviewOutcome(this.result, [this.change]);
+}
 
 /// The bucket a shift's hours land in when the audit groups them by subject.
 ///
@@ -2068,17 +2108,10 @@ class TeacherAuditService {
 
   // **UTILITY METHODS**
 
-  static Map<String, DateTime> _parseYearMonth(String yearMonth) {
-    final parts = yearMonth.split('-');
-    if (parts.length != 2) throw ArgumentError('Invalid yearMonth format');
-
-    final year = int.parse(parts[0]);
-    final month = int.parse(parts[1]);
-    return {
-      'start': DateTime(year, month, 1),
-      'end': DateTime(year, month + 1, 0, 23, 59, 59),
-    };
-  }
+  static Map<String, DateTime> _parseYearMonth(String yearMonth) => {
+        'start': AuditMonth.start(yearMonth),
+        'end': AuditMonth.end(yearMonth),
+      };
 
   static bool _isDateInRange(DateTime date, DateTime start, DateTime end) {
     return date.isAfter(start.subtract(const Duration(hours: 1))) &&
@@ -2174,6 +2207,11 @@ class TeacherAuditService {
     ];
   }
 
+  @visibleForTesting
+  static PaymentSummary? mergePaymentForTest(
+          PaymentSummary? computed, PaymentSummary? previous) =>
+      _mergePaymentSummaryAfterRegen(computed, previous);
+
   static PaymentSummary? _mergePaymentSummaryAfterRegen(
     PaymentSummary? computed,
     PaymentSummary? previous,
@@ -2191,6 +2229,12 @@ class TeacherAuditService {
       adjustmentPenaltyNote: previous.adjustmentPenaltyNote,
       coachAdjustmentLines: previous.coachAdjustmentLines,
       advancePayments: previous.advancePayments,
+      totalPenalties:
+          computed.totalPenalties + (previous.formPenaltyTotal ?? 0),
+      formPenaltyPerMissing: previous.formPenaltyPerMissing,
+      formPenaltyTotal: previous.formPenaltyTotal,
+      formPenaltyReason: previous.formPenaltyReason,
+      formPenaltyNote: previous.formPenaltyNote,
     );
     return m.copyWith(totalNetPayment: m.netAfterAdvances());
   }
@@ -2265,6 +2309,7 @@ class TeacherAuditService {
       overallScore: overall,
       performanceTier: tier,
       lastUpdated: DateTime.now(),
+      metricsComputedAt: DateTime.now(),
       periodStart: computed.periodStart,
       periodEnd: computed.periodEnd,
     );
@@ -2621,6 +2666,7 @@ class TeacherAuditService {
       overallScore: autoScore,
       performanceTier: tier,
       lastUpdated: DateTime.now(),
+      metricsComputedAt: DateTime.now(),
       periodStart: startDate,
       periodEnd: endDate,
     );
@@ -3187,6 +3233,7 @@ class TeacherAuditService {
       if (!doc.exists) return false;
       final data = doc.data();
       if (data == null) return false;
+      if (!AuditMonth.isOver(data['yearMonth'] as String? ?? '')) return false;
 
       final autoScore = (data['automaticScore'] as num?)?.toDouble() ?? 0;
       final overallScore = (autoScore * 0.6) + (evaluation.totalScore * 0.4);
@@ -3215,17 +3262,26 @@ class TeacherAuditService {
     }
   }
 
-  static Future<bool> updateAuditFactors({
+  /// Submits the coach evaluation. Refused until the month is over; hours and
+  /// pay are recalculated first, so what is submitted includes every class.
+  static Future<AuditSubmitResult> updateAuditFactors({
     required String auditId,
     required List<AuditFactor> factors,
     List<PaymentAdjustmentLine>? coachPaymentAdjustmentLines,
   }) async {
     try {
       final docRef = _firestore.collection(_auditCollection).doc(auditId);
-      final doc = await docRef.get();
-      if (!doc.exists) return false;
+      var doc = await docRef.get();
+      if (!doc.exists) return AuditSubmitResult.failed;
+      if (!AuditMonth.isOver(doc.data()?['yearMonth'] as String? ?? '')) {
+        return AuditSubmitResult.monthNotOver;
+      }
+      if (await _refreshMetrics(auditId) == _MetricsRefresh.failed) {
+        return AuditSubmitResult.refreshFailed;
+      }
+      doc = await docRef.get();
       final data = doc.data();
-      if (data == null) return false;
+      if (data == null) return AuditSubmitResult.failed;
 
       final teacherId =
           TeacherAuditFull.teacherUidFromStoredAudit(data, doc.id);
@@ -3242,7 +3298,7 @@ class TeacherAuditService {
             'updateAuditFactors blocked: '
             '${gateAudit.pendingMakeupAdminDecisionsCount} pending makeup admin decision(s)',
           );
-          return false;
+          return AuditSubmitResult.makeupsPending;
         }
       }
 
@@ -3351,10 +3407,10 @@ class TeacherAuditService {
         newStatus: AuditStatus.coachSubmitted,
       );
 
-      return true;
+      return AuditSubmitResult.submitted;
     } catch (e) {
       AppLogger.error('Error updating audit factors: $e');
-      return false;
+      return AuditSubmitResult.failed;
     }
   }
 
@@ -3568,10 +3624,14 @@ class TeacherAuditService {
   /// Re-runs the monthly metrics pipeline for one audit and merges coach/payment overrides.
   static Future<bool> recomputeSingleAuditPreservingCoach(
       String auditId) async {
+    return await _refreshMetrics(auditId) == _MetricsRefresh.done;
+  }
+
+  static Future<_MetricsRefresh> _refreshMetrics(String auditId) async {
     try {
       final snap =
           await _firestore.collection(_auditCollection).doc(auditId).get();
-      if (!snap.exists) return false;
+      if (!snap.exists) return _MetricsRefresh.failed;
       final existing = TeacherAuditFull.fromFirestore(snap);
       final yearMonth = existing.yearMonth;
       final teacherId = existing.oderId;
@@ -3607,11 +3667,13 @@ class TeacherAuditService {
       );
 
       final cache = teacherCaches[teacherId];
-      if (cache == null) return false;
+      if (cache == null) return _MetricsRefresh.nothingToCompute;
 
       final userSnap =
           await _firestore.collection('users').doc(teacherId).get();
-      if (!userSnap.exists || userSnap.data() == null) return false;
+      if (!userSnap.exists || userSnap.data() == null) {
+        return _MetricsRefresh.failed;
+      }
       final userData = userSnap.data()!;
 
       var overdueTasks = 0;
@@ -3661,11 +3723,11 @@ class TeacherAuditService {
           .collection(_auditCollection)
           .doc(auditId)
           .set(merged.toMap());
-      return true;
+      return _MetricsRefresh.done;
     } catch (e, st) {
       AppLogger.error('recomputeSingleAuditPreservingCoach: $e');
       if (kDebugMode) AppLogger.error('$st');
-      return false;
+      return _MetricsRefresh.failed;
     }
   }
 
@@ -3964,7 +4026,10 @@ class TeacherAuditService {
     }
   }
 
-  static Future<bool> submitReview({
+  /// Saves a CEO or Founder review. An approval is refused until the month is
+  /// over, and hours and pay are recalculated first: when that changes them the
+  /// approval is not saved, so nobody approves numbers they have not seen.
+  static Future<AuditReviewOutcome> submitReview({
     required String auditId,
     required String role,
     required String status,
@@ -3972,7 +4037,12 @@ class TeacherAuditService {
   }) async {
     try {
       final user = _auth.currentUser;
-      if (user == null) return false;
+      if (user == null) return const AuditReviewOutcome(AuditSubmitResult.failed);
+
+      if (status == 'approved') {
+        final blocked = await _refreshBeforeApproval(auditId);
+        if (blocked != null) return blocked;
+      }
 
       final userDoc = await _firestore.collection('users').doc(user.uid).get();
       final userName = userDoc.exists && userDoc.data() != null
@@ -4006,7 +4076,9 @@ class TeacherAuditService {
 
       final auditDoc =
           await _firestore.collection(_auditCollection).doc(auditId).get();
-      if (!auditDoc.exists || auditDoc.data() == null) return false;
+      if (!auditDoc.exists || auditDoc.data() == null) {
+        return const AuditReviewOutcome(AuditSubmitResult.failed);
+      }
       final auditData = auditDoc.data()!;
 
       await _firestore.collection(_auditCollection).doc(auditId).update({
@@ -4031,11 +4103,38 @@ class TeacherAuditService {
         );
       }
 
-      return true;
+      return const AuditReviewOutcome(AuditSubmitResult.submitted);
     } catch (e) {
       AppLogger.error('Error submitting review: $e');
-      return false;
+      return const AuditReviewOutcome(AuditSubmitResult.failed);
     }
+  }
+
+  /// Null when the approval can go ahead.
+  static Future<AuditReviewOutcome?> _refreshBeforeApproval(
+      String auditId) async {
+    final ref = _firestore.collection(_auditCollection).doc(auditId);
+    final before = await ref.get(const GetOptions(source: Source.server));
+    if (!before.exists) {
+      return const AuditReviewOutcome(AuditSubmitResult.failed);
+    }
+    final old = TeacherAuditFull.fromFirestore(before);
+    if (!AuditMonth.isOver(old.yearMonth)) {
+      return const AuditReviewOutcome(AuditSubmitResult.monthNotOver);
+    }
+    if (await _refreshMetrics(auditId) == _MetricsRefresh.failed) {
+      return const AuditReviewOutcome(AuditSubmitResult.refreshFailed);
+    }
+    final fresh = TeacherAuditFull.fromFirestore(
+        await ref.get(const GetOptions(source: Source.server)));
+    final change = AuditNumbersChange(
+      oldHours: old.totalWorkedHours,
+      newHours: fresh.totalWorkedHours,
+      oldPay: old.paymentSummary?.totalNetPayment ?? 0,
+      newPay: fresh.paymentSummary?.totalNetPayment ?? 0,
+    );
+    if (!change.isVisible) return null;
+    return AuditReviewOutcome(AuditSubmitResult.numbersChanged, change);
   }
 
   static Future<bool> updateSubjectRate({

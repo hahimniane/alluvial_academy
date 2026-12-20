@@ -4,6 +4,8 @@ import { BadgeCheck, CheckCircle2, ClipboardList, Download } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { tr } from "@/lib/i18n";
 import {
+  auditMonthIsOver,
+  auditMonthOpeningDay,
   adminAuditsCsv,
   amountFieldText,
   approveCheck,
@@ -175,6 +177,7 @@ export function LeaderAudits({ yearMonth, reloadKey, generating, say }: { yearMo
   }
 
   const locked = leaderPayApproved(selected);
+  const monthOver = auditMonthIsOver(selected.yearMonth);
   const finalPay = leaderFinalPayPreview(selected, fields);
   const breakdown = formBreakdownRows(selected).slice(0, 40);
 
@@ -242,6 +245,11 @@ export function LeaderAudits({ yearMonth, reloadKey, generating, say }: { yearMo
           </label>
           <p className="mt-3 text-sm font-bold">{tr("Final pay: {amount}", { amount: usd(finalPay) })}</p>
           <p className="mt-0.5 text-[11px] text-[#64748B]">{locked ? tr("Reopen the pay to change these amounts.") : tr("Pay for the month + bonus − pay cut. Finance counts it once approved.")}</p>
+          {!locked && !monthOver ? (
+            <p className="mt-3 rounded-md border border-[#FDBA74] bg-[#FFF7ED] px-3 py-2 text-xs text-[#9A3412]">
+              {tr("This month is still running. Pay can be approved from {date}, New York time.", { date: yMMMd(auditMonthOpeningDay(selected.yearMonth)) })}
+            </p>
+          ) : null}
           <div className="mt-3">
             {locked ? (
               <div className="flex items-center gap-2">
@@ -260,7 +268,7 @@ export function LeaderAudits({ yearMonth, reloadKey, generating, say }: { yearMo
             ) : (
               <button
                 type="button"
-                disabled={approving || saving}
+                disabled={approving || saving || !monthOver}
                 onClick={() => void setApproved(selected, true)}
                 className="inline-flex items-center gap-2 rounded-full bg-[#0078D4] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
               >

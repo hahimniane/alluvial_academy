@@ -15422,6 +15422,21 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String auditMonthNotOver(String date) {
+    return 'This month is still running. The audit can be submitted and approved from $date, New York time.';
+  }
+
+  @override
+  String get auditRefreshFailed =>
+      'The latest classes could not be loaded, so nothing was saved. Please try again.';
+
+  @override
+  String auditNumbersChanged(
+      String oldHours, String oldPay, String newHours, String newPay) {
+    return 'Not approved yet: the latest classes changed this audit from $oldHours h (\$$oldPay) to $newHours h (\$$newPay). Check it, then approve.';
+  }
+
+  @override
   String get auditMakeupEvaluationFooterHint =>
       'Coach evaluation submit stays disabled until every missed-class makeup is approved or rejected (Teaching forms tab).';
 

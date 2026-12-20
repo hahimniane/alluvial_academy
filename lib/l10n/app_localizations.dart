@@ -28175,6 +28175,25 @@ abstract class AppLocalizations {
   /// **'{count} missed-class report(s) must be approved or rejected on the Teaching forms tab first.'**
   String auditMakeupBlockedSubmitCoach(int count);
 
+  /// No description provided for @auditMonthNotOver.
+  ///
+  /// In en, this message translates to:
+  /// **'This month is still running. The audit can be submitted and approved from {date}, New York time.'**
+  String auditMonthNotOver(String date);
+
+  /// No description provided for @auditRefreshFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The latest classes could not be loaded, so nothing was saved. Please try again.'**
+  String get auditRefreshFailed;
+
+  /// No description provided for @auditNumbersChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Not approved yet: the latest classes changed this audit from {oldHours} h (\${oldPay}) to {newHours} h (\${newPay}). Check it, then approve.'**
+  String auditNumbersChanged(
+      String oldHours, String oldPay, String newHours, String newPay);
+
   /// No description provided for @auditMakeupEvaluationFooterHint.
   ///
   /// In en, this message translates to:

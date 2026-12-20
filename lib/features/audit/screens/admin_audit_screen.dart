@@ -1,3 +1,5 @@
+import 'package:alluwalacademyadmin/core/audit/audit_month.dart';
+import 'package:alluwalacademyadmin/features/audit/widgets/audit_month_notice.dart';
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
@@ -2384,7 +2386,8 @@ class _AdminAuditScreenState extends State<AdminAuditScreen>
                             else
                               FilledButton.icon(
                                 onPressed: _isApprovingLeaderPay ||
-                                        _isSavingAdminCeoNotes
+                                        _isSavingAdminCeoNotes ||
+                                        !AuditMonth.isOver(audit.yearMonth)
                                     ? null
                                     : () => setLeaderPayApproved(true),
                                 icon: _isApprovingLeaderPay
@@ -3014,7 +3017,7 @@ class _AdminAuditDetailPanelState extends State<_AdminAuditDetailPanel> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Generated up to: ${DateFormat('MMM d').format(audit.lastUpdated)}',
+                  'Generated up to: ${DateFormat('MMM d').format(audit.metricsComputedAt ?? audit.lastUpdated)}',
                   style: GoogleFonts.inter(
                       fontSize: 10, color: Colors.grey.shade500),
                 ),
@@ -4253,6 +4256,7 @@ class AdminAuditReviewFlow {
     String selectedRole = 'ceo';
     String selectedStatus = 'approved';
     bool isSubmitting = false;
+    final monthOver = AuditMonth.isOver(audit.yearMonth);
 
     showDialog(
       context: context,
@@ -4375,6 +4379,10 @@ class AdminAuditReviewFlow {
                     onChanged: (v) => setDialogState(() => selectedStatus = v!),
                   ),
                   const SizedBox(height: 12),
+                  if (!monthOver && selectedStatus == 'approved') ...[
+                    AuditMonthNotice(yearMonth: audit.yearMonth),
+                    const SizedBox(height: 12),
+                  ],
 
                   // Notes (Required - default "reviewed")
                   TextField(
@@ -4411,7 +4419,8 @@ class AdminAuditReviewFlow {
               child: Text(AppLocalizations.of(context)!.commonCancel),
             ),
             ElevatedButton.icon(
-              onPressed: isSubmitting
+              onPressed: isSubmitting ||
+                      (!monthOver && selectedStatus == 'approved')
                   ? null
                   : () async {
                       setDialogState(() => isSubmitting = true);
@@ -4422,7 +4431,7 @@ class AdminAuditReviewFlow {
                             ? 'reviewed'
                             : notesController.text.trim();
 
-                        await TeacherAuditService.submitReview(
+                        final outcome = await TeacherAuditService.submitReview(
                           auditId: audit.id,
                           role: selectedRole,
                           status: selectedStatus,
@@ -4430,13 +4439,23 @@ class AdminAuditReviewFlow {
                         );
 
                         if (context.mounted) {
+                          final l10n = AppLocalizations.of(context)!;
+                          final problem = auditSubmitProblem(
+                            l10n,
+                            audit.yearMonth,
+                            outcome,
+                            fallback: l10n.errorE,
+                          );
+                          final messenger = ScaffoldMessenger.of(context);
                           Navigator.pop(dialogContext);
                           _loadAudits();
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          messenger.showSnackBar(
                             SnackBar(
-                              content: Text(AppLocalizations.of(context)!
-                                  .reviewSubmitted),
-                              backgroundColor: Colors.green,
+                              content: Text(problem ?? l10n.reviewSubmitted),
+                              backgroundColor: problem == null
+                                  ? Colors.green
+                                  : const Color(0xffC2410C),
+                              duration: Duration(seconds: problem == null ? 4 : 12),
                             ),
                           );
                         }

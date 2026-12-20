@@ -37,6 +37,9 @@ const monthBounds = (month) => {
   return {start: start.toJSDate(), end: start.plus({months: 1}).toJSDate()};
 };
 
+/** The month is over once the next one has started in New York. */
+const monthIsOver = (month, now) => now >= monthBounds(month).end;
+
 /** Final pay from the three amounts the CEO enters. Never below zero. */
 const leaderNetPay = ({base, bonus, paycut}) => r2(Math.max(0, num(base) + num(bonus) - num(paycut)));
 
@@ -117,6 +120,9 @@ const approveLeaderPay = async (request, deps = defaultDeps()) => {
   if (!first.exists) throw HttpsError('not-found', 'That leader audit does not exist.');
   const month = str((first.data() || {}).yearMonth);
   await deps.assertMonthOpen(db, month);
+  if (approve && !monthIsOver(month, deps.now())) {
+    throw HttpsError('failed-precondition', 'This month is still running. Pay can be approved once it ends, New York time.');
+  }
   const actorSnap = await db.collection('users').doc(callerUid).get();
   const actor = actorSnap.exists ? actorSnap.data() || {} : {};
   const actorName = [actor.first_name, actor.last_name].filter(Boolean).join(' ').trim() || str(actor.email) || callerUid;

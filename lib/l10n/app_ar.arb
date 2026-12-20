@@ -5826,6 +5826,9 @@
       }
     }
   },
+  "auditMonthNotOver": "هذا الشهر لم ينتهِ بعد. يمكن إرسال التدقيق والموافقة عليه ابتداءً من {date} بتوقيت نيويورك.",
+  "auditRefreshFailed": "تعذّر تحميل أحدث الحصص، لذلك لم يُحفظ أي شيء. يرجى المحاولة مرة أخرى.",
+  "auditNumbersChanged": "لم تتم الموافقة بعد: أحدث الحصص غيّرت هذا التدقيق من {oldHours} ساعة ({oldPay}$) إلى {newHours} ساعة ({newPay}$). راجعه ثم وافق عليه.",
   "auditMakeupEvaluationFooterHint": "لا يمكن إرسال تقييم الموجّه حتى تُوافق أو ترفض كل تقارير التعويض لتعويض الحصة (تبويب نماذج التدريس).",
   "auditMakeupOpenTeachingFormsTab": "فتح نماذج التدريس",
   "realtimeKitProviderSubtitle": "يُستخدم للحصص المجدولة",

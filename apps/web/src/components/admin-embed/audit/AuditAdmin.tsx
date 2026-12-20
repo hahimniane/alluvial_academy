@@ -382,7 +382,7 @@ function AuditRow({ audit, flutter, onView }: { audit: TeacherAudit; flutter: bo
   const dispute = audit.reviewChain?.teacherDispute ?? null;
   const disputePending = dispute?.status === "pending";
   const score = Math.max(0, Math.min(100, audit.overallScore));
-  const generatedUpTo = audit.lastUpdated ?? new Date();
+  const generatedUpTo = audit.metricsComputedAt ?? audit.lastUpdated ?? new Date();
   return (
     <tr className="border-t border-[#F3F4F6] hover:bg-[#FAFAFA]">
       <td className="px-4 py-3">

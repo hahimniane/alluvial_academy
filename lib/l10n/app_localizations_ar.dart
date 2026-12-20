@@ -15381,6 +15381,21 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String auditMonthNotOver(String date) {
+    return 'هذا الشهر لم ينتهِ بعد. يمكن إرسال التدقيق والموافقة عليه ابتداءً من $date بتوقيت نيويورك.';
+  }
+
+  @override
+  String get auditRefreshFailed =>
+      'تعذّر تحميل أحدث الحصص، لذلك لم يُحفظ أي شيء. يرجى المحاولة مرة أخرى.';
+
+  @override
+  String auditNumbersChanged(
+      String oldHours, String oldPay, String newHours, String newPay) {
+    return 'لم تتم الموافقة بعد: أحدث الحصص غيّرت هذا التدقيق من $oldHours ساعة ($oldPay\$) إلى $newHours ساعة ($newPay\$). راجعه ثم وافق عليه.';
+  }
+
+  @override
   String get auditMakeupEvaluationFooterHint =>
       'لا يمكن إرسال تقييم الموجّه حتى تُوافق أو ترفض كل تقارير التعويض لتعويض الحصة (تبويب نماذج التدريس).';
 
