@@ -4,7 +4,6 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, FileText, Loader2, Lock, Paperclip, Send } from "lucide-react";
 import { auth, ensureAuthPersistence } from "@/lib/firebase";
-import { flutterLoginUrl } from "@/lib/flutterApp";
 import { formLabel } from "@/lib/formLabelsFr";
 import { isEmptyAnswer, visibleFieldIds } from "@/lib/formConditions";
 import { useLocale } from "@/lib/localeStore";
@@ -105,7 +104,7 @@ export function PublicFormPage() {
         {view.state === "missing" ? <Notice message={t("This form is no longer available.")} /> : null}
         {view.state === "members" ? (
           <Notice title={view.title} message={t("This form is for Alluwal members.")} icon>
-            <a href={flutterLoginUrl} className={buttonClass}>
+            <a href="/login/" className={buttonClass}>
               {t("Sign in to fill in this form")}
             </a>
           </Notice>

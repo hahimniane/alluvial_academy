@@ -15,6 +15,9 @@ class JoinLinkService {
   /// Whether this page was opened from a class link, even once it was used.
   static bool get openedFromClassLink => _pendingShiftId != null;
 
+  /// The class link not yet opened, without using it up.
+  static String? get pendingShiftId => _consumed ? null : _pendingShiftId;
+
   static void initFromUri(Uri uri) {
     if (!kIsWeb) return;
 

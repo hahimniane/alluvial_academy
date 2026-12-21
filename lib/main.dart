@@ -30,6 +30,8 @@ import 'features/website/screens/landing_page.dart';
 import 'core/utils/timezone_utils.dart';
 import 'core/utils/auth_debug_logger.dart';
 import 'features/auth/screens/mobile_login_screen.dart';
+import 'features/auth/screens/mobile_phone_login_screen.dart';
+import 'core/web_cutover/login_web_cutover.dart';
 import 'core/services/connectivity_service.dart';
 import 'core/services/language_service.dart';
 import 'core/services/theme_service.dart';
@@ -568,6 +570,12 @@ class MyApp extends StatelessWidget {
                   settings: settings,
                   builder: (context) => const AuthenticationWrapper(),
                 );
+              // The web sign-in page's "Sign in with Phone" link.
+              case '/phone-login':
+                return MaterialPageRoute(
+                  settings: settings,
+                  builder: (context) => const MobilePhoneLoginScreen(),
+                );
               default:
                 return MaterialPageRoute(
                   settings: const RouteSettings(name: '/'),
@@ -968,13 +976,16 @@ class _AuthenticationWrapperState extends State<AuthenticationWrapper> {
       }
 
       _triggerJoinLinkHandling();
+      _WebSignInGate.sawSignedInUser = true;
       return const RoleBasedDashboard();
     }
 
     ErrorReportingService.clearUser();
-    return _isMobile(context)
-        ? const MobileLoginScreen()
-        : const EmployeeHubApp();
+    return _WebSignInGate(
+      flutterSignIn: _isMobile(context)
+          ? const MobileLoginScreen()
+          : const EmployeeHubApp(),
+    );
   }
 
   @override
@@ -1040,6 +1051,65 @@ class _AuthenticationWrapperState extends State<AuthenticationWrapper> {
       builder: (context, snapshot) => _WebWatchdogAuthBinding(
         snapshot: snapshot,
         child: _authSnapshotBody(context, snapshot),
+      ),
+    );
+  }
+}
+
+/// Signed out on the web: sends the visitor to the Next.js sign-in page
+/// (`/login/`) when settings/login_web_cutover says so, carrying a class link
+/// along; otherwise, on a read error, or when the page was opened with
+/// `?flutterLogin=1`, shows this app's sign-in. Phones always get [flutterSignIn].
+class _WebSignInGate extends StatefulWidget {
+  const _WebSignInGate({required this.flutterSignIn});
+
+  final Widget flutterSignIn;
+
+  /// Set once this page has had a signed-in user: signing out then leaves for
+  /// the public site (leaveToPublicSite), so the gate must not race it.
+  static bool sawSignedInUser = false;
+
+  @override
+  State<_WebSignInGate> createState() => _WebSignInGateState();
+}
+
+class _WebSignInGateState extends State<_WebSignInGate> {
+  bool _decided = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!kIsWeb ||
+        _WebSignInGate.sawSignedInUser ||
+        LoginWebCutover.stayRequested(Uri.base)) {
+      _decided = true;
+    } else {
+      _decide();
+    }
+  }
+
+  Future<void> _decide() async {
+    final useWeb = await LoginWebCutover.shouldUseWebLogin();
+    if (!mounted) return;
+    // The session may have been restored while the switch was read.
+    if (useWeb && FirebaseAuth.instance.currentUser == null) {
+      redirectToWebApp(LoginWebCutover.webLoginPath(
+        joinShiftId: JoinLinkService.pendingShiftId,
+      ));
+      return;
+    }
+    setState(() => _decided = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_decided) return widget.flutterSignIn;
+    return const Scaffold(
+      backgroundColor: Color(0xffF8FAFC),
+      body: Center(
+        child: CircularProgressIndicator(
+          valueColor: AlwaysStoppedAnimation<Color>(Color(0xff0386FF)),
+        ),
       ),
     );
   }
