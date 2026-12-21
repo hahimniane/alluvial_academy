@@ -29,7 +29,7 @@ const navItems = [
 
 const megaTracks = [
   {
-    href: "/programs/?category=languages",
+    href: "/programs/african-languages/",
     title: "African languages",
     subtitle: "Pular · Mandingo · Swahili · Wolof · AdLam",
     icon: Globe2,
@@ -43,21 +43,21 @@ const megaTracks = [
     tint: "#7C3AED",
   },
   {
-    href: "/programs/?category=islamic",
+    href: "/programs/quran-islamic-studies/",
     title: "Religious studies",
     subtitle: "Quran · Arabic · Tawhid · Hadith · Tafsir",
     icon: Landmark,
     tint: "#0F766E",
   },
   {
-    href: "/programs/?category=academic",
+    href: "/programs/math-tutoring/",
     title: "Academic & tutoring",
     subtitle: "Math Classes · Programming · After School",
     icon: School,
     tint: "#059669",
   },
   {
-    href: "/programs/?category=english",
+    href: "/programs/english-literacy/",
     title: "Adults & literacy",
     subtitle: "Adult Literacy",
     icon: BookOpen,
@@ -67,13 +67,13 @@ const megaTracks = [
 
 const mobileProgramLinks = [
   { href: "/programs/", label: "All Programs", icon: BookOpen },
-  { href: "/programs/?category=after-school", label: "Tutoring", icon: School },
-  { href: "/programs/?category=math", label: "Math Classes", icon: Sigma },
-  { href: "/programs/?category=programming", label: "Programming", icon: Code2 },
-  { href: "/programs/?category=languages", label: "African Languages", icon: Globe2 },
+  { href: "/programs/after-school-tutoring/", label: "Tutoring", icon: School },
+  { href: "/programs/math-tutoring/", label: "Math Classes", icon: Sigma },
+  { href: "/programs/coding-classes/", label: "Programming", icon: Code2 },
+  { href: "/programs/african-languages/", label: "African Languages", icon: Globe2 },
   { href: "/programs/?category=entrepreneurship", label: "Entrepreneurship", icon: Rocket },
-  { href: "/programs/?category=adult-literacy", label: "Adult Literacy", icon: BookOpen },
-  { href: "/programs/?category=islamic", label: "Religious Studies", icon: Landmark },
+  { href: "/programs/english-literacy/", label: "Adult Literacy", icon: BookOpen },
+  { href: "/programs/quran-islamic-studies/", label: "Religious Studies", icon: Landmark },
 ];
 
 export function SiteHeader() {

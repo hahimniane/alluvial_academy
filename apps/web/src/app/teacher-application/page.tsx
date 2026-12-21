@@ -1,5 +1,8 @@
 import { TeacherApplicationForm } from "@/components/ApplicationForms";
 import { SiteHeader } from "@/components/SiteHeader";
+import { PUBLIC_PAGES, pageMetadata } from "@/lib/seo";
+
+export const metadata = pageMetadata(PUBLIC_PAGES.teacherApplication);
 
 export default function TeacherApplicationPage() {
   return (

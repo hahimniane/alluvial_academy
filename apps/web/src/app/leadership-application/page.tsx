@@ -1,5 +1,8 @@
 import { LeadershipApplicationForm } from "@/components/ApplicationForms";
 import { SiteHeader } from "@/components/SiteHeader";
+import { PUBLIC_PAGES, pageMetadata } from "@/lib/seo";
+
+export const metadata = pageMetadata(PUBLIC_PAGES.leadershipApplication);
 
 export default function LeadershipApplicationPage() {
   return (

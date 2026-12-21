@@ -1,5 +1,8 @@
 import { Suspense } from "react";
 import { GuestClassroomJoinPage } from "@/components/GuestClassroomJoinPage";
+import { NO_INDEX } from "@/lib/seo";
+
+export const metadata = NO_INDEX;
 
 export default function GuestClassroomJoinRoute() {
   return (

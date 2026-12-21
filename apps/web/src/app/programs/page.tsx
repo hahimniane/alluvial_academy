@@ -1,12 +1,14 @@
 import { Suspense } from "react";
-import { ProgramsLoadingFallback } from "@/components/EnrollLoadingFallbacks";
 import { PageShell } from "@/components/PageShell";
-import { ProgramCatalog } from "@/components/ProgramCatalog";
+import { ProgramCatalog, ProgramCatalogView } from "@/components/ProgramCatalog";
+import { PUBLIC_PAGES, pageMetadata } from "@/lib/seo";
+
+export const metadata = pageMetadata(PUBLIC_PAGES.programs);
 
 export default function ProgramsPage() {
   return (
     <PageShell>
-      <Suspense fallback={<ProgramsLoadingFallback />}>
+      <Suspense fallback={<ProgramCatalogView />}>
         <ProgramCatalog />
       </Suspense>
     </PageShell>
