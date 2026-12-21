@@ -33,3 +33,13 @@ origin; `~/alluwal-scratch/login-test/e2e.cjs`, 45 checks):
 Differs on purpose:
 - The narrow layout's reset now uses the branded reset email (the wide layout already did); its no-account message works the same way.
 - Site "Log In" links point at `/login/` instead of an absolute production URL.
+
+## `/student/login/` and `/teacher/login/`
+
+Both addresses show the same page (parents are given the student one, and
+sign-out returns to them). They differ from `/login/` in two ways, kept from the
+form they had before:
+- Someone already signed in sees "Signed in as …" with Open dashboard and Sign
+  Out, so a child can take over from a parent on a shared computer.
+- With the switch off they show that earlier form (`LoginForm.tsx`) instead of
+  sending the visitor to the Flutter sign-in.

@@ -69,6 +69,7 @@ const FROM_APP: Partial<Record<LoginKey, string>> = {
   loading: "commonLoading",
   english: "languageEnglish",
   french: "languageFrench",
+  signOut: "settingsSignOut",
 };
 
 test("every string is the Flutter screen's, in English and French", () => {

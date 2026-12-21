@@ -1,4 +1,5 @@
 import { LoginForm } from "@/components/LoginForm";
+import { WebLoginPage } from "@/components/login/WebLoginPage";
 
 export const metadata = {
   title: "Log in — Alluwal Education Hub",
@@ -6,14 +7,10 @@ export const metadata = {
 };
 
 /**
- * Signing in and out for the student dashboard stays inside this app.
- *
- * The shared /login/ route still forwards to the Flutter app for roles whose
- * dashboards have not been ported, so it is left alone; students get their own
- * route rather than being bounced out of the dashboard they just signed out of.
- * The form itself routes by role, so a teacher or admin who lands here is still
- * sent to the right place.
+ * The shared web sign-in at the student address, which sign-out, saved
+ * bookmarks and emailed login details point to. It routes by role, so anyone
+ * may sign in here. With settings/login_web_cutover off, the earlier form shows.
  */
 export default function Page() {
-  return <LoginForm />;
+  return <WebLoginPage fallback={<LoginForm />} />;
 }
