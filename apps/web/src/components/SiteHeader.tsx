@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { flutterLoginUrl } from "@/lib/flutterApp";
 import { LanguageSwitch } from "@/components/LanguageSwitch";
 import { usePublicT } from "@/lib/publicI18n";
 import {
@@ -227,7 +226,7 @@ export function SiteHeader() {
             <LanguageSwitch />
 
             <a
-              href={flutterLoginUrl}
+              href="/login/"
               className="ml-1 inline-flex min-h-[42px] items-center rounded-[10px] bg-[#111827] px-[18px] text-[13px] font-semibold text-white transition hover:bg-[#0b1220]"
               onClick={closeAll}
             >
@@ -238,7 +237,7 @@ export function SiteHeader() {
           <div className="ml-auto flex items-center gap-2 xl:hidden">
             <LanguageSwitch />
             <a
-              href={flutterLoginUrl}
+              href="/login/"
               className="rounded-md px-2 py-1 text-[13px] font-bold tracking-[0.2px] text-[#111827]"
               onClick={closeAll}
             >

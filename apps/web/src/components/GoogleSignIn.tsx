@@ -7,7 +7,6 @@ import { ensureAuthPersistence, requireAuth } from "@/lib/firebase";
 import { dashboardPathForUser } from "@/lib/userRoles";
 import { afterSignIn, requireRegistered } from "@/lib/signInChecks";
 import { googleErrorText } from "@/lib/googleSignInErrors";
-import { flutterLoginUrl } from "@/lib/flutterApp";
 import { usePublicT } from "@/lib/publicI18n";
 
 export function GoogleSignIn() {
@@ -54,7 +53,7 @@ export function GoogleSignIn() {
             {message}
           </p>
         ) : null}
-        <a href={flutterLoginUrl} className="inline-flex items-center justify-center gap-2 text-sm font-medium text-[#0386FF]">
+        <a href="/login/" className="inline-flex items-center justify-center gap-2 text-sm font-medium text-[#0386FF]">
           <ArrowLeft size={16} />
           {t("Back to sign in")}
         </a>

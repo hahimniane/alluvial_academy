@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { flutterLoginUrl } from "@/lib/flutterApp";
 import { usePublicT } from "@/lib/publicI18n";
 
 const exploreLinks = [
@@ -15,7 +14,7 @@ const exploreLinks = [
 const applyLinks = [
   { href: "/teacher-application/", label: "Teacher application" },
   { href: "/leadership-application/", label: "Leadership application" },
-  { href: flutterLoginUrl, label: "Staff login", external: true },
+  { href: "/login/", label: "Staff login", external: true },
 ];
 
 export function SiteFooter() {

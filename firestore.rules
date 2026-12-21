@@ -489,6 +489,11 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // The web sign-in switch is read before anyone has signed in.
+    match /settings/login_web_cutover {
+      allow get: if true;
+    }
+
     
 
     // Helper to check if teacher owns the shift
