@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { GoogleAuthProvider, onAuthStateChanged, signInWithEmailAndPassword, signInWithPopup, type User } from "firebase/auth";
+import { GoogleAuthProvider, onAuthStateChanged, signInWithEmailAndPassword, signInWithPopup, signOut, type User } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { Badge, ChevronDown, Eye, EyeOff, Globe, GraduationCap, LockKeyhole, Mail, Smartphone } from "lucide-react";
 import { auth, db, ensureAuthPersistence, requireAuth } from "@/lib/firebase";
@@ -32,7 +32,7 @@ import "./web-login.css";
 const LOGO = "/assets/Alluwal_Education_Hub_Logo.png";
 const FLUTTER_LANG_KEY = "flutter.language_code";
 
-type Stage = "deciding" | "form" | "leaving";
+type Stage = "deciding" | "form" | "leaving" | "signedIn" | "fallback";
 type Dialog = { tone: "error" | "success"; title: string; body: string } | null;
 type Toast = { tone: "error" | "success"; text: string } | null;
 
@@ -85,8 +85,16 @@ function useKeyboardUp() {
   return up;
 }
 
-export function WebLoginPage() {
+/**
+ * `fallback` marks the /student/login/ and /teacher/login/ addresses. There, a
+ * visitor who is already signed in chooses between their dashboard and signing
+ * out (parents open the student address for a child on a shared computer), and
+ * `fallback` is shown instead of the Flutter sign-in when the switch is off.
+ */
+export function WebLoginPage({ fallback }: { fallback?: React.ReactNode }) {
   const [stage, setStage] = useState<Stage>("deciding");
+  const [account, setAccount] = useState<{ email: string; path: string } | null>(null);
+  const hasFallback = !!fallback;
   const [lang, setLang] = useState<LoginLang>("en");
   const narrow = useNarrow();
   const keyboardUp = useKeyboardUp();
@@ -113,8 +121,17 @@ export function WebLoginPage() {
     const { next, preview } = readQuery();
     nextRef.current = next;
     let decided = false;
+    const allowed = hasFallback ? (preview ? Promise.resolve(true) : switchAllows()) : null;
     const stop = onAuthStateChanged(requireAuth(), async (user) => {
       if (signingIn.current) return;
+      if (allowed) {
+        if (!(await allowed)) return setStage("fallback");
+        if (!user) return setStage("form");
+        const path = await destinationFor(user, next);
+        if (requireAuth().currentUser?.uid !== user.uid || signingIn.current) return;
+        setAccount({ email: user.email ?? user.phoneNumber ?? "", path });
+        return setStage("signedIn");
+      }
       if (user) {
         // Already signed in: Flutter shows the dashboard instead of the form.
         decided = true;
@@ -134,7 +151,7 @@ export function WebLoginPage() {
       }
     });
     return stop;
-  }, []);
+  }, [hasFallback]);
 
   function chooseLang(next: LoginLang) {
     setLang(next);
@@ -149,6 +166,36 @@ export function WebLoginPage() {
     await completeSignIn(user);
     setStage("leaving");
     window.location.replace(await destinationFor(user, nextRef.current));
+  }
+
+  if (stage === "fallback") return <>{fallback}</>;
+
+  if (stage === "signedIn" && account) {
+    return (
+      <div className="web-login">
+        <main className="flex min-h-[100dvh] items-center justify-center bg-[#F8FAFC] p-5">
+          <div className="w-full max-w-[450px] rounded-2xl bg-white p-5 shadow-[0_8px_24px_rgba(0,0,0,0.08)]">
+            <div className="flex justify-end">
+              <LanguageSwitcher t={t} lang={lang} chooseLang={chooseLang} />
+            </div>
+            <div className="mx-auto flex h-[120px] w-[120px] items-center justify-center overflow-hidden rounded-[20px] bg-[#F8FAFC] shadow-[0_6px_20px_rgba(0,0,0,0.08)]">
+              <img src={LOGO} alt="Alluwal Education Hub" className="h-full w-full object-contain" />
+            </div>
+            <h1 className="mt-6 break-words text-center text-base font-semibold text-[#111827]">{t("signedInAs", { email: account.email })}</h1>
+            <a href={account.path} className="mt-6 flex min-h-12 items-center justify-center rounded-xl bg-[#0386FF] text-base font-bold text-white transition hover:bg-[#0276DF]">
+              {t("openDashboard")}
+            </a>
+            <button
+              type="button"
+              onClick={() => void signOut(requireAuth())}
+              className="mt-3 flex min-h-12 w-full items-center justify-center rounded-xl border border-[#D1D5DB] bg-white text-base font-medium text-[#374151] transition hover:bg-[#F9FAFB]"
+            >
+              {t("signOut")}
+            </button>
+          </div>
+        </main>
+      </div>
+    );
   }
 
   if (stage !== "form") {
@@ -586,7 +633,7 @@ function EyeButton({ show, setShow, t }: { show: boolean; setShow: (v: boolean) 
   );
 }
 
-function LanguageSwitcher({ t, lang, chooseLang }: FormProps) {
+function LanguageSwitcher({ t, lang, chooseLang }: Pick<FormProps, "t" | "lang" | "chooseLang">) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {

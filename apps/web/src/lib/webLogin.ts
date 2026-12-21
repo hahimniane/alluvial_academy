@@ -93,6 +93,9 @@ const STRINGS = {
   english: ["English", "Anglais"],
   french: ["French", "Français"],
   language: ["Language", "Langue"],
+  signedInAs: ["Signed in as {email}", "Connecté avec {email}"],
+  openDashboard: ["Open dashboard", "Ouvrir le tableau de bord"],
+  signOut: ["Sign Out", "Déconnexion"],
 } as const satisfies Record<string, readonly [string, string]>;
 
 export type LoginKey = keyof typeof STRINGS;
