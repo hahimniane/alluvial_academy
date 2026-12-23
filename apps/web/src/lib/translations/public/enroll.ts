@@ -10,7 +10,6 @@
 export const FR_PUBLIC_ENROLL: Record<string, string> = {
   // ------------------------------------------------------------- pages --
   "Loading enrollment...": "Chargement de l'inscription...",
-  "Loading programs...": "Chargement des programmes...",
 
   // ------------------------------------------------- enroll: step bar --
   "Who's enrolling": "Qui s'inscrit",
@@ -408,4 +407,17 @@ export const FR_PUBLIC_ENROLL: Record<string, string> = {
   "High school": "Lycée",
   "Teens & adults": "Adolescents et adultes",
   "Teens": "Adolescents",
+  // Subject pages (/programs/<subject>/)
+  "Online Quran, Arabic & Islamic Studies Classes": "Cours en ligne de Coran, d'arabe et d'études islamiques",
+  "Live online classes in Quran recitation and memorization, Arabic, Hadith, Tawhid, Tafsir, and Fiqh, for children and adults.": "Cours en direct en ligne : récitation et mémorisation du Coran, arabe, hadith, tawhid, tafsir et fiqh, pour enfants et adultes.",
+  "Online African Language Classes": "Cours de langues africaines en ligne",
+  "Learn Swahili, Yoruba, Wolof, Hausa, Amharic, and the Adlam script for Pular, along with English and French, live with a tutor.": "Apprenez le swahili, le yoruba, le wolof, le haoussa, l'amharique et l'écriture adlam pour le pular, ainsi que l'anglais et le français, en direct avec un tuteur.",
+  "Online English & Literacy Classes": "Cours d'anglais et d'alphabétisation en ligne",
+  "Live online help with grammar, reading, writing, and literature, plus preparation for the SAT, ACT, IELTS, and TOEFL.": "Accompagnement en direct en ligne : grammaire, lecture, écriture et littérature, et préparation aux examens SAT, ACT, IELTS et TOEFL.",
+  "Online Math Tutoring": "Cours de mathématiques en ligne",
+  "Live online math tutoring from elementary arithmetic through algebra, geometry, trigonometry, calculus, and statistics.": "Cours de mathématiques en direct en ligne, du calcul élémentaire à l'algèbre, la géométrie, la trigonométrie, l'analyse et les statistiques.",
+  "Online Coding Classes": "Cours de programmation en ligne",
+  "Live online coding classes for kids, teens, and adults: Scratch, Python, web, mobile apps, and game development.": "Cours de programmation en direct en ligne pour enfants, adolescents et adultes : Scratch, Python, web, applications mobiles et jeux vidéo.",
+  "Online After-School Tutoring": "Soutien scolaire en ligne",
+  "Live online tutoring for elementary, middle, and high school students: homework help, study habits, and exam preparation.": "Soutien scolaire en direct en ligne pour les élèves du primaire, du collège et du lycée : aide aux devoirs, méthodes de travail et préparation aux examens.",
 };

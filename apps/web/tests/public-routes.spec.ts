@@ -72,7 +72,7 @@ test.describe("public route parity smoke", () => {
       .getByRole("navigation", { name: "Mobile navigation" })
       .getByRole("link", { name: "Islamic Studies" })
       .click();
-    await expect(page).toHaveURL(/\/programs\/\?category=islamic$/);
+    await expect(page).toHaveURL(/\/programs\/quran-islamic-studies\/$/);
   });
 
   test("team directory filters and profile sheet work", async ({ page }) => {

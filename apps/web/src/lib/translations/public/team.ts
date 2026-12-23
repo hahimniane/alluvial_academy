@@ -8,7 +8,6 @@
  */
 export const FR_PUBLIC_TEAM: Record<string, string> = {
   // ── /team ────────────────────────────────────────────────────────────────
-  "Loading team...": "Chargement de l'équipe...",
   "Our Global Team": "Notre équipe internationale",
   "Meet the People Behind Alluwal": "Découvrez celles et ceux qui font Alluwal",
   "Educators, leaders, and innovators united by a shared mission — to make quality religious and academic education accessible to every learner, everywhere.":

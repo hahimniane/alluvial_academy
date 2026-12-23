@@ -85,9 +85,14 @@ const gradientPalette = [
   ["#a18cd1", "#fbc2eb"],
 ];
 
+/** /team/, opened at the group the address asks for (`?category=`). */
 export function TeamDirectory() {
   const searchParams = useSearchParams();
-  const requestedCategory = normalizeCategory(searchParams.get("category"));
+  return <TeamDirectoryView requestedCategory={normalizeCategory(searchParams.get("category"))} />;
+}
+
+/** The directory itself. It does not read the address, so its text is part of the served page. */
+export function TeamDirectoryView({ requestedCategory = null }: { requestedCategory?: CategoryId | null }) {
   const [members, setMembers] = useState<PublicSiteTeamMember[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<CategoryId>(requestedCategory ?? "all");
   const [selectedMember, setSelectedMember] = useState<PublicSiteTeamMember | null>(null);
@@ -141,12 +146,6 @@ export function TeamDirectory() {
       ) : null}
     </div>
   );
-}
-
-/** What the /team page shows while the directory loads. */
-export function TeamDirectoryFallback() {
-  const t = usePublicT();
-  return <div className="container-shell py-16 text-slate-600">{t("Loading team...")}</div>;
 }
 
 function TeamHero({ members }: { members: PublicSiteTeamMember[] }) {

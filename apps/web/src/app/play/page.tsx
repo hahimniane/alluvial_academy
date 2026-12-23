@@ -3,6 +3,7 @@ import { BayanahPlayPage } from "@/components/BayanahPlayPage";
 export const metadata = {
   title: "Bayanah Live",
   description: "Join the live Bayanah competition.",
+  robots: { index: false, follow: false },
 };
 
 /**

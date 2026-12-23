@@ -26,6 +26,7 @@ import {
   type PublicSitePricingDoc,
 } from "@/lib/publicSiteCms";
 import { MAX_HOURS_PER_WEEK, MIN_HOURS_PER_WEEK, clampHoursPerWeek } from "@/lib/enrollmentHours";
+import type { ProgramSubject } from "@/lib/programSubjects";
 import { usePublicT } from "@/lib/publicI18n";
 
 type CatalogItem = {
@@ -167,14 +168,36 @@ const aliases: Record<string, string> = {
   academic: "math",
 };
 
+/** The catalog at /programs/, opened at what the address asks for (`?category=`, `?subject=`, `?programId=`). */
 export function ProgramCatalog() {
-  const t = usePublicT();
   const searchParams = useSearchParams();
   const requestedProgramId = searchParams.get("programId");
   const requestedCategory =
     categoryIdForProgram(requestedProgramId) ??
     normalizeCategory(searchParams.get("category")) ??
     normalizeCategory(searchParams.get("subject"));
+  return <ProgramCatalogView requestedCategory={requestedCategory} requestedProgramId={requestedProgramId} />;
+}
+
+/**
+ * The catalog itself. It does not read the address, so it is part of the served
+ * page and search engines see it. `subject` is set on a subject's own page:
+ * that subject comes first and gives the page its heading.
+ */
+export function ProgramCatalogView({
+  requestedCategory = null,
+  requestedProgramId = null,
+  subject,
+}: {
+  requestedCategory?: string | null;
+  requestedProgramId?: string | null;
+  subject?: ProgramSubject;
+}) {
+  const t = usePublicT();
+  const shown = useMemo(
+    () => (subject ? [...categories].sort((a, b) => Number(b.id === subject.category) - Number(a.id === subject.category)) : categories),
+    [subject],
+  );
   const [activeCategoryId, setActiveCategoryId] = useState(requestedCategory ?? categories[0].id);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(requestedCategory ?? null);
   const [expandedIds, setExpandedIds] = useState<string[]>(requestedCategory ? [requestedCategory] : []);
@@ -232,15 +255,17 @@ export function ProgramCatalog() {
       <div className="mx-auto max-w-[780px] px-4 pb-8 pt-[5px] sm:px-6 lg:px-0">
         <div className="-mx-4 bg-gradient-to-br from-[#F0F9FF] via-[#E0F2FE] to-[#DBEAFE] px-6 py-8 text-center sm:mx-0 sm:px-8 sm:py-6">
           <h1 className="text-[28px] font-black leading-tight tracking-normal text-[#111827] md:text-[32px]">
-            {t("Explore our programs")}
+            {subject ? t(subject.heading) : t("Explore our programs")}
           </h1>
           <p className="mx-auto mt-3 max-w-[720px] text-[15px] leading-6 text-slate-600">
-            {t("Choose a program, preview pricing by hours per week, then continue to enrollment — all in one place.")}
+            {subject
+              ? t(subject.intro)
+              : t("Choose a program, preview pricing by hours per week, then continue to enrollment — all in one place.")}
           </p>
           <button
             type="button"
             className="mt-4 inline-flex min-h-[50px] w-full items-center justify-center gap-2 rounded-full bg-[#2563EB] px-7 text-sm font-bold text-white sm:min-h-[34px] sm:w-auto"
-            onClick={() => focusCategory(categories[0].id)}
+            onClick={() => focusCategory(shown[0].id)}
           >
             <ChevronDown size={18} />
             {t("Browse Programs")}
@@ -265,7 +290,7 @@ export function ProgramCatalog() {
 
         <div className="sticky top-[98px] z-20 -mx-4 bg-[#F8FAFC] px-4 pb-3 pt-0 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0">
           <div className="flex gap-2 overflow-x-auto pb-1">
-            {categories.map((category) => {
+            {shown.map((category) => {
               const selected = category.id === activeCategory.id;
               return (
                 <button
@@ -287,7 +312,7 @@ export function ProgramCatalog() {
         </div>
 
         <div className="grid gap-3">
-          {categories.map((category) => (
+          {shown.map((category) => (
             <CategoryCard
               key={category.id}
               category={category}
