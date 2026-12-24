@@ -36,7 +36,14 @@ class EnrollmentService {
     };
   }
 
-  Future<void> submitEnrollment(EnrollmentRequest request) async {
+  /// [sourceDraftId] is the unfinished application this one was saved as
+  /// while the family filled the form. It is stored at the top level, beside
+  /// the admins' internal notes, so what they wrote on the unfinished
+  /// application is shown with the submitted one.
+  Future<void> submitEnrollment(
+    EnrollmentRequest request, {
+    String? sourceDraftId,
+  }) async {
     // Do not wrap in try/catch - rethrow so callers can distinguish network,
     // permission, and validation errors, and so stack traces are preserved.
     final data = request.toMap();
@@ -68,6 +75,9 @@ class EnrollmentService {
       'submittedAt': FieldValue.serverTimestamp(),
       'requiresApproval': true,
     };
+    if (sourceDraftId != null && sourceDraftId.isNotEmpty) {
+      data['source_draft_id'] = sourceDraftId;
+    }
     await _collection.add(data);
   }
   
@@ -92,6 +102,7 @@ class EnrollmentService {
     String? trackId,
     int? hoursPerWeek,
     String? schedulingNotes,
+    String? sourceDraftId,
   }) async {
     final List<String> enrollmentIds = [];
     // Use a Firestore-generated id instead of millisecondsSinceEpoch to avoid
@@ -135,6 +146,8 @@ class EnrollmentService {
             : programTitle;
 
         final enrollmentData = {
+          if (sourceDraftId != null && sourceDraftId.isNotEmpty)
+            'source_draft_id': sourceDraftId,
           'subject': student.subject,
           if (perStudentProgramTitle != null)
             'programTitle': perStudentProgramTitle,

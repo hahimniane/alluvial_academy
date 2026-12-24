@@ -18,7 +18,7 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Archive,
   Trash2,
@@ -44,6 +44,7 @@ import {
   Radio,
   School,
   Undo2,
+  UserCheck,
   RotateCcw,
   Search,
   StickyNote,
@@ -71,6 +72,31 @@ import {
 } from "@/lib/previousMatches";
 import { MatchedSetupActions, MonthlyAmountDialog } from "@/components/MatchedSetupActions";
 import { ApplicantDetailsDialog } from "@/components/ApplicantDetailsDialog";
+import { ApplicantNotesDialog, AssignAdminDialog, OwnershipBar } from "@/components/ApplicantNotesDialog";
+import {
+  groupAssignment,
+  inheritDraftNotes,
+  isAssignedTo,
+  latestNote,
+  mergeAssignmentHistory,
+  mergeGroupNotes,
+  noteCollection,
+  ownerDecided,
+  readBundle,
+  type NotesBundle,
+  type ApplicantNote,
+  type Person,
+} from "@/lib/applicantNotes";
+import {
+  addApplicantNote,
+  deleteApplicantNote,
+  editApplicantNote,
+  loadAssignableAdmins,
+  loadCurrentAdmin,
+  reloadNotesFields,
+  setApplicantAssignment,
+  type NotesCollection,
+} from "@/lib/applicantNotesData";
 import { auth, db } from "@/lib/firebase";
 import { isCurrentUserAdmin } from "@/lib/userRoles";
 import { setEnrollmentMonthlyAmount, suggestedClassesInMonth } from "@/lib/enrollmentSetup";
@@ -141,7 +167,43 @@ type ApplicantTab = {
   actionLabel: string;
 };
 
-type EnrollmentDraft = {
+/**
+ * Internal notes and the owning admin, read from the top level of the
+ * document. They stay with the application whatever its stage.
+ */
+type NotesFields = NotesBundle;
+
+/** The documents behind one card, for the notes and assign dialogs. */
+type NotesTarget = {
+  collection: NotesCollection;
+  /** Every document of the class; ownership is written to all of them. */
+  ids: string[];
+  /** New notes go here — the document the card acts through. */
+  primaryId: string;
+  title: string;
+};
+
+type DocData = Record<string, unknown>;
+
+/**
+ * Notes and owner of one document. For a submitted application, `drafts` holds
+ * the unfinished applications by id: what admins wrote on the one this grew
+ * out of (`source_draft_id`) is shown with it.
+ */
+const notesFieldsOf = (id: string, data: DocData, drafts?: Map<string, DocData>): NotesFields => {
+  const own = readBundle(data, id);
+  const draftId = stringValue(data.source_draft_id);
+  const draft = draftId ? drafts?.get(draftId) : undefined;
+  return draft ? inheritDraftNotes(own, ownerDecided(data), readBundle(draft, draftId, true)) : own;
+};
+
+/** The unfinished applications some submitted ones grew out of, by id. */
+async function loadSourceDrafts(rows: DocData[]): Promise<Map<string, DocData>> {
+  const ids = [...new Set(rows.map((data) => stringValue(data.source_draft_id)).filter(Boolean))];
+  return ids.length > 0 ? reloadNotesFields("enrollment_drafts", ids) : new Map();
+}
+
+type EnrollmentDraft = NotesFields & {
   id: string;
   updatedAt: Date | null;
   step: number;
@@ -157,7 +219,7 @@ type EnrollmentDraft = {
   timeZone: string;
 };
 
-type EnrollmentApplicant = {
+type EnrollmentApplicant = NotesFields & {
   id: string;
   status: ApplicantStatus;
   submittedAt: Date | null;
@@ -261,6 +323,11 @@ export function StudentApplicantsAdmin() {
   const [sort, setSort] = useState<SortId>("recently-matched");
   const [groupTeachers, setGroupTeachers] = useState(false);
   const [stage, setStage] = useState<StageFilter>("all");
+  /** The signed-in admin, as notes and assignments name them. */
+  const [me, setMe] = useState<Person | null>(null);
+  const [notesFor, setNotesFor] = useState<NotesTarget | null>(null);
+  const [assignFor, setAssignFor] = useState<NotesTarget | null>(null);
+  const [mineOnly, setMineOnly] = useState(false);
   const activeTabConfig = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
   const isMatched = activeTab === "matched";
 
@@ -293,11 +360,12 @@ export function StudentApplicantsAdmin() {
     const filtered = applicants.filter((applicant) => {
       if (!matchesSearch(applicant, search)) return false;
       if (!matchesPeriod(applicant, period)) return false;
+      if (mineOnly && !isAssignedTo(applicant.assignedAdmin, me?.id)) return false;
       if (!isMatched || stage === "all") return true;
       return setups.get(applicant.id)!.stage === stage;
     });
     return sortApplicants(filtered, sort);
-  }, [applicants, search, sort, stage, period, isMatched, setups]);
+  }, [applicants, search, sort, stage, period, isMatched, setups, mineOnly, me]);
 
   /** Built from the tab's own applications, so it never offers an empty month. */
   const periodOptions = useMemo(() => buildPeriodOptions(applicants), [applicants]);
@@ -317,6 +385,7 @@ export function StudentApplicantsAdmin() {
     return map;
   }, [applicants]);
   const idsForClass = (applicant: EnrollmentApplicant) => classForId.get(applicant.id) ?? [applicant.id];
+  const applicantById = useMemo(() => new Map(applicants.map((a) => [a.id, a])), [applicants]);
 
   const teacherGroups = useMemo(
     () => (groupTeachers && isMatched ? groupByTeacher(visibleApplicants) : null),
@@ -503,8 +572,99 @@ export function StudentApplicantsAdmin() {
     }
   }
 
+  /** The rows behind a notes target, as they are now in the list. */
+  const membersOf = (target: NotesTarget): NotesFields[] =>
+    target.collection === "enrollments"
+      ? applicants.filter((a) => target.ids.includes(a.id))
+      : drafts.filter((d) => target.ids.includes(d.id));
+
+  const notesOf = (target: NotesTarget) => mergeGroupNotes(membersOf(target).map((m) => m.adminNotes));
+  const assignmentOf = (target: NotesTarget) => groupAssignment(membersOf(target).map((m) => m.assignedAdmin));
+  const historyOf = (target: NotesTarget) => mergeAssignmentHistory(membersOf(target).map((m) => m.assignmentHistory));
+
+  /**
+   * Re-reads just the notes and owner of the target's documents and patches
+   * them into the list, so a note or a claim shows at once without reloading
+   * the tab (which would lose the admin's place).
+   */
+  async function refreshNotesFields(target: NotesTarget) {
+    const fresh = await reloadNotesFields(target.collection, target.ids);
+    const sourceDrafts = target.collection === "enrollments" ? await loadSourceDrafts([...fresh.values()]) : undefined;
+    const patch = <T extends { id: string } & NotesFields>(rows: T[]): T[] =>
+      rows.map((row) => {
+        const data = fresh.get(row.id);
+        return data ? { ...row, ...notesFieldsOf(row.id, data, sourceDrafts) } : row;
+      });
+    if (target.collection === "enrollments") setApplicants(patch);
+    else setDrafts(patch);
+  }
+
+  const requireMe = (): Person => {
+    if (!me || !auth.currentUser) throw new Error("Sign in with an administrator account first.");
+    return me;
+  };
+
+  async function addNote(target: NotesTarget, text: string) {
+    await addApplicantNote(target.collection, target.primaryId, requireMe(), text);
+    await refreshNotesFields(target);
+  }
+
+  async function editNote(target: NotesTarget, note: ApplicantNote, text: string) {
+    await editApplicantNote(noteCollection(note, target.collection), note.docId, note.id, requireMe(), text);
+    await refreshNotesFields(target);
+  }
+
+  async function removeNoteFrom(target: NotesTarget, note: ApplicantNote) {
+    await deleteApplicantNote(noteCollection(note, target.collection), note.docId, note.id, requireMe().id);
+    await refreshNotesFields(target);
+  }
+
+  async function assign(target: NotesTarget, to: Person | null) {
+    const by = requireMe();
+    await setApplicantAssignment(target.collection, target.ids, to, by);
+    await refreshNotesFields(target);
+    setMessage(
+      to
+        ? `${target.title} is assigned to ${to.id === by.id ? "you" : to.name}.`
+        : `${target.title} is no longer assigned.`,
+    );
+  }
+
+  /** Claim straight from a card; failures go to the message bar. */
+  async function claim(target: NotesTarget) {
+    try {
+      await assign(target, requireMe());
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not claim the application.");
+    }
+  }
+
+  const loadAdmins = useCallback(() => loadAssignableAdmins(auth.currentUser?.uid ?? null), []);
+
+  const ownershipFor = (target: NotesTarget, fields: NotesFields[]): ReactNode => {
+    const notes = mergeGroupNotes(fields.map((m) => m.adminNotes));
+    return (
+      <OwnershipBar
+        assignment={groupAssignment(fields.map((m) => m.assignedAdmin))}
+        notesCount={notes.length}
+        latest={latestNote(notes)}
+        uid={me?.id ?? null}
+        onClaim={() => claim(target)}
+        onAssign={() => setAssignFor(target)}
+        onNotes={() => setNotesFor(target)}
+      />
+    );
+  };
+
   const renderApplicantCard = (group: ApplicantGroup<EnrollmentApplicant>) => {
     const applicant = group.primary;
+    const classIds = [...new Set([...idsForClass(applicant), ...groupIds(group)])];
+    const notesTarget: NotesTarget = {
+      collection: "enrollments",
+      ids: classIds,
+      primaryId: applicant.id,
+      title: group.isFamilyClass ? listNames(group.studentNames) : applicant.studentName,
+    };
     return (
     <ApplicantCard
       key={group.key}
@@ -526,6 +686,10 @@ export function StudentApplicantsAdmin() {
       onArchive={() => setArchiveFor(applicant)}
       onDelete={() => setDeleteFor(applicant)}
       onUnarchive={() => moveApplicant(applicant, "pending")}
+      ownership={ownershipFor(
+        notesTarget,
+        classIds.map((id) => applicantById.get(id)).filter((a): a is EnrollmentApplicant => Boolean(a)),
+      )}
     />
     );
   };
@@ -553,6 +717,9 @@ export function StudentApplicantsAdmin() {
           return;
         }
         setAccess("allowed");
+        loadCurrentAdmin(nextUser)
+          .then((person) => mounted && setMe(person))
+          .catch(() => mounted && setMe({ id: nextUser.uid, name: nextUser.displayName || nextUser.email || "Admin" }));
       } catch {
         if (mounted) {
           setAccess("denied");
@@ -574,6 +741,9 @@ export function StudentApplicantsAdmin() {
 
   useEffect(() => {
     if (access !== "allowed") return;
+    // Notes and ownership dialogs belong to a card of the tab being left.
+    setNotesFor(null);
+    setAssignFor(null);
     void refreshApplicants(activeTab);
   }, [access, activeTab]);
 
@@ -790,6 +960,8 @@ export function StudentApplicantsAdmin() {
             onExportOpen={setExportOpen}
             exporting={exporting}
             onExport={(scope) => void runExport(scope)}
+            mineOnly={mineOnly}
+            onMineOnly={setMineOnly}
           />
         ) : null}
 
@@ -810,14 +982,22 @@ export function StudentApplicantsAdmin() {
             ) : (
               <div className="grid gap-3">
                 {drafts.map((draft) => (
-                  <DraftCard key={draft.id} draft={draft} onDismiss={() => dismissDraft(draft)} />
+                  <DraftCard
+                    key={draft.id}
+                    draft={draft}
+                    onDismiss={() => dismissDraft(draft)}
+                    ownership={ownershipFor(
+                      { collection: "enrollment_drafts", ids: [draft.id], primaryId: draft.id, title: draftTitle(draft) },
+                      [draft],
+                    )}
+                  />
                 ))}
               </div>
             )
           ) : applicants.length === 0 ? (
             <EmptyApplicantsState status={activeTab} />
           ) : visibleApplicants.length === 0 ? (
-            <NoMatchesState onClear={() => { setSearch(""); setStage("all"); }} />
+            <NoMatchesState onClear={() => { setSearch(""); setStage("all"); setMineOnly(false); }} />
           ) : teacherGroups ? (
             <div className="grid gap-6">
               {teacherGroups.map((group) => (
@@ -843,7 +1023,38 @@ export function StudentApplicantsAdmin() {
           <ApplicantDetailsDialog
             enrollmentId={detailsFor.id}
             studentName={detailsFor.studentName}
+            assignedTo={(applicantById.get(detailsFor.id) ?? detailsFor).assignedAdmin?.name ?? ""}
             onClose={() => setDetailsFor(null)}
+          />
+        ) : null}
+
+        {notesFor ? (
+          <ApplicantNotesDialog
+            title={notesFor.title}
+            notes={notesOf(notesFor)}
+            history={historyOf(notesFor)}
+            assignment={assignmentOf(notesFor)}
+            me={me}
+            onAdd={(text) => addNote(notesFor, text)}
+            onEdit={(note, text) => editNote(notesFor, note, text)}
+            onDelete={(note) => removeNoteFrom(notesFor, note)}
+            onAssign={() => setAssignFor(notesFor)}
+            onClose={() => setNotesFor(null)}
+          />
+        ) : null}
+
+        {assignFor ? (
+          <AssignAdminDialog
+            title={assignFor.title}
+            assignment={assignmentOf(assignFor)}
+            history={historyOf(assignFor)}
+            me={me}
+            loadAdmins={loadAdmins}
+            onAssign={async (to) => {
+              await assign(assignFor, to);
+              setAssignFor(null);
+            }}
+            onClose={() => setAssignFor(null)}
           />
         ) : null}
 
@@ -954,6 +1165,8 @@ export function ApplicantTriageToolbar({
   onExportOpen,
   exporting,
   onExport,
+  mineOnly,
+  onMineOnly,
 }: {
   search: string;
   onSearch: (value: string) => void;
@@ -977,6 +1190,8 @@ export function ApplicantTriageToolbar({
   onExportOpen: (value: boolean) => void;
   exporting: boolean;
   onExport: (scope: ExportScope) => void;
+  mineOnly: boolean;
+  onMineOnly: (value: boolean) => void;
 }) {
   return (
         <section className="border-b border-[#E5E7EB] bg-white px-4 py-2.5 lg:px-6" aria-label="Filter applicants">
@@ -1020,6 +1235,20 @@ export function ApplicantTriageToolbar({
                 </option>
               ))}
             </select>
+
+            <button
+              type="button"
+              aria-pressed={mineOnly}
+              onClick={() => onMineOnly(!mineOnly)}
+              className={`inline-flex h-[34px] items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition ${
+                mineOnly
+                  ? "border-[rgba(3,134,255,0.4)] bg-[#EFF6FF] text-[#0386FF]"
+                  : "border-[#E5E7EB] bg-white text-[#475569] hover:bg-slate-50"
+              }`}
+            >
+              <UserCheck size={15} />
+              Assigned to me
+            </button>
 
             {showTeacherTools ? (
               <button
@@ -1245,6 +1474,7 @@ function ApplicantCard({
   onArchive,
   onDelete,
   onUnarchive,
+  ownership,
 }: {
   applicant: EnrollmentApplicant;
   /** Every child in this exclusive family class, or null when there is one. */
@@ -1268,6 +1498,8 @@ function ApplicantCard({
   onArchive: () => void;
   onDelete: () => void;
   onUnarchive: () => void;
+  /** Who owns the application, and its internal notes. */
+  ownership: ReactNode;
 }) {
   const live = applicant.status === "broadcasted";
   const archived = applicant.status === "archived";
@@ -1327,6 +1559,7 @@ function ApplicantCard({
             ) : null}
           </div>
         </div>
+        {ownership}
         <div className="mt-3 flex flex-wrap gap-x-3 gap-y-2 text-xs font-semibold text-[#475569]">
           <MiniChip icon={Calendar} text={applicant.days.join(", ")} />
           <MiniChip icon={Clock} text={applicant.timeSlots.join(", ")} />
@@ -1537,8 +1770,13 @@ function MiniChip({ icon: Icon, text }: { icon: LucideIcon; text: string }) {
   );
 }
 
-function DraftCard({ draft, onDismiss }: { draft: EnrollmentDraft; onDismiss: () => void }) {
+/** The name an unfinished application goes by on its card and in its dialogs. */
+function draftTitle(draft: EnrollmentDraft) {
   const students = draft.studentNames.filter(Boolean);
+  return students.length > 0 ? students.join(", ") : draft.parentName || draft.email || draft.whatsApp || "Unknown applicant";
+}
+
+function DraftCard({ draft, onDismiss, ownership }: { draft: EnrollmentDraft; onDismiss: () => void; ownership: ReactNode }) {
   const subjects = draft.subjects.filter(Boolean);
   const progress = Math.min(Math.max(draft.step + 1, 1), 5);
   const whatsAppDigits = draft.whatsApp.replace(/[^\d]/g, "");
@@ -1553,9 +1791,7 @@ function DraftCard({ draft, onDismiss }: { draft: EnrollmentDraft; onDismiss: ()
       <div className="p-4">
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-base font-black text-[#1E293B]">
-              {students.length > 0 ? students.join(", ") : draft.parentName || draft.email || draft.whatsApp || "Unknown applicant"}
-            </h2>
+            <h2 className="truncate text-base font-black text-[#1E293B]">{draftTitle(draft)}</h2>
             <p className="mt-1 text-sm leading-5 text-[#64748B]">
               {subjects.length > 0 ? subjects.join(", ") : "No program selected yet"}
               {draft.role ? ` • ${draft.role}` : ""}
@@ -1585,6 +1821,7 @@ function DraftCard({ draft, onDismiss }: { draft: EnrollmentDraft; onDismiss: ()
             ) : null}
           </div>
         </div>
+        {ownership}
         <div className="mt-3">
           <div className="flex items-center justify-between text-[11px] font-bold text-[#92400E]">
             <span>Stopped at: {draft.stepTitle || `Step ${progress}`}</span>
@@ -1681,8 +1918,9 @@ const TAB_LIMIT = 1000;
 
 async function loadApplicants(status: ApplicantStatus) {
   const snap = await getDocs(query(collection(db, "enrollments"), where("metadata.status", "==", status), limit(TAB_LIMIT)));
+  const sourceDrafts = await loadSourceDrafts(snap.docs.map((docSnap) => docSnap.data()));
   return snap.docs
-    .map((docSnap) => normalizeApplicant(docSnap.id, docSnap.data() as Record<string, unknown>))
+    .map((docSnap) => normalizeApplicant(docSnap.id, docSnap.data() as Record<string, unknown>, sourceDrafts))
     .sort((a, b) => (b.submittedAt?.getTime() ?? 0) - (a.submittedAt?.getTime() ?? 0));
 }
 
@@ -1749,6 +1987,7 @@ function normalizeDraft(id: string, data: Record<string, unknown>): EnrollmentDr
     parentName: stringValue(contact.parentName),
     city: stringValue(contact.city),
     timeZone: stringValue(data.timeZone),
+    ...notesFieldsOf(id, data),
   };
 }
 
@@ -1832,7 +2071,7 @@ async function loadExistingStudents(
   return { existing, inactive };
 }
 
-function normalizeApplicant(id: string, data: Record<string, unknown>): EnrollmentApplicant {
+function normalizeApplicant(id: string, data: Record<string, unknown>, sourceDrafts?: Map<string, DocData>): EnrollmentApplicant {
   const metadata = recordValue(data.metadata);
   const contact = recordValue(data.contact);
   const student = recordValue(data.student);
@@ -1899,6 +2138,7 @@ function normalizeApplicant(id: string, data: Record<string, unknown>): Enrollme
     broadcastSnapshot: readSnapshot(metadata.lastBroadcastSnapshot),
     actionHistory: readActionHistory(metadata.actionHistory),
     previousMatches: readPreviousMatches(metadata.previousMatches),
+    ...notesFieldsOf(id, data, sourceDrafts),
   };
 }
 

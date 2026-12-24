@@ -1154,6 +1154,20 @@ mixin EnrollmentStateMixin on State<EnrollmentCoordinator>, TickerProvider {
     }
   }
 
+  /// The unfinished application this device has been saving, if any. Read
+  /// only: unlike [_ensureEnrollmentDraftId] it never starts one.
+  Future<String?> _currentEnrollmentDraftId() async {
+    final known = _enrollmentDraftId;
+    if (known != null && known.isNotEmpty) return known;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_draftIdPrefsKey);
+      return (saved == null || saved.isEmpty) ? null : saved;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _completeEnrollmentDraft() async {
     if (_enrollmentDraftCompleted) return;
     _draftSaveDebounce?.cancel();
@@ -5505,6 +5519,7 @@ mixin EnrollmentStateMixin on State<EnrollmentCoordinator>, TickerProvider {
       try {
         final isAdultStudent = _isAdult;
         final isParentOrGuardian = _role == 'Parent' || _role == 'Guardian';
+        final sourceDraftId = await _currentEnrollmentDraftId();
 
         if (isParentOrGuardian && _students.isNotEmpty) {
           final plan = _pricingPlanForSubmit();
@@ -5585,6 +5600,7 @@ mixin EnrollmentStateMixin on State<EnrollmentCoordinator>, TickerProvider {
             schedulingNotes: _schedulingNotesController.text.trim().isEmpty
                 ? null
                 : _schedulingNotesController.text.trim(),
+            sourceDraftId: sourceDraftId,
           );
         } else {
           final plan = _pricingPlanForSubmit();
@@ -5627,7 +5643,10 @@ mixin EnrollmentStateMixin on State<EnrollmentCoordinator>, TickerProvider {
                 : _schedulingNotesController.text.trim(),
           );
 
-          await EnrollmentService().submitEnrollment(request);
+          await EnrollmentService().submitEnrollment(
+            request,
+            sourceDraftId: sourceDraftId,
+          );
         }
 
         await _completeEnrollmentDraft();
