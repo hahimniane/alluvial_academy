@@ -13,6 +13,7 @@ import {
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { db, functions } from "@/lib/firebase";
+import { coveredByPausedSeries, isMissingClassError } from "@/lib/pauseRules";
 
 /**
  * Pause every class for one student — or for a whole family at once, since a
@@ -135,7 +136,9 @@ export async function previewFamilyPause(
     });
   });
 
-  // Individual classes in the window, for each selected student.
+  // Individual classes in the window, for each selected student. Copies of a
+  // series paused above are left to the series: pausing it removes them.
+  const pausedSeries = new Set(preview.templates.map((t) => t.id));
   const seen = new Set<string>();
   for (const studentId of studentIds) {
     const snap = await getDocs(
@@ -145,6 +148,7 @@ export async function previewFamilyPause(
       if (seen.has(docSnap.id)) return;
       const d = docSnap.data() as Record<string, unknown>;
       if (str(d.status).toLowerCase() !== "scheduled") return;
+      if (coveredByPausedSeries(d.template_id, pausedSeries)) return;
       const start = (d.shift_start as { toDate?: () => Date })?.toDate?.();
       if (!start) return;
       // Never reach into the past: a class that already started is a record.
@@ -244,15 +248,21 @@ export async function applyFamilyPause(input: {
 
   for (const shift of preview.oneOffs) {
     onProgress?.(done, total);
-    await updateDoc(doc(db, "teaching_shifts", shift.id), {
-      status: "cancelled",
-      pre_pause_status: "scheduled",
-      pause_batch_id: batchRef.id,
-      paused_at: serverTimestamp(),
-      paused_by_name: adminName,
-      cancellation_reason: "Paused for a scheduled break",
-      last_modified: serverTimestamp(),
-    });
+    try {
+      await updateDoc(doc(db, "teaching_shifts", shift.id), {
+        status: "cancelled",
+        pre_pause_status: "scheduled",
+        pause_batch_id: batchRef.id,
+        paused_at: serverTimestamp(),
+        paused_by_name: adminName,
+        cancellation_reason: "Paused for a scheduled break",
+        last_modified: serverTimestamp(),
+      });
+    } catch (err) {
+      // A class removed since the preview has nothing left to pause; carry on
+      // so the rest of the break is still applied.
+      if (!isMissingClassError(err)) throw err;
+    }
     done += 1;
   }
   return batchRef.id;

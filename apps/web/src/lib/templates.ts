@@ -2,6 +2,7 @@ import { Timestamp, collection, doc, getDocs, query, serverTimestamp, updateDoc,
 import { httpsCallable } from "firebase/functions";
 import { db, functions } from "@/lib/firebase";
 import type { StaffMember } from "@/lib/shifts";
+import { isMissingClassError } from "@/lib/pauseRules";
 
 /**
  * Recurring shift templates, ported from the Flutter TemplateManagementDialog
@@ -277,16 +278,21 @@ export async function cancelShiftsForPause(
 ): Promise<number> {
   let done = 0;
   for (const shiftId of shiftIds) {
-    await updateDoc(doc(db, "teaching_shifts", shiftId), {
-      status: "cancelled",
-      pre_pause_status: "scheduled",
-      paused_by_template: templateId,
-      paused_at: serverTimestamp(),
-      paused_by_name: adminName,
-      cancellation_reason: "Paused for a scheduled break",
-      last_modified: serverTimestamp(),
-    });
-    done += 1;
+    try {
+      await updateDoc(doc(db, "teaching_shifts", shiftId), {
+        status: "cancelled",
+        pre_pause_status: "scheduled",
+        paused_by_template: templateId,
+        paused_at: serverTimestamp(),
+        paused_by_name: adminName,
+        cancellation_reason: "Paused for a scheduled break",
+        last_modified: serverTimestamp(),
+      });
+      done += 1;
+    } catch (err) {
+      // Already gone since the list was made: nothing left to pause.
+      if (!isMissingClassError(err)) throw err;
+    }
   }
   return done;
 }
