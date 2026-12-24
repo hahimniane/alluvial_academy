@@ -43,6 +43,20 @@ export function draftHasSignal(payload: EnrollmentDraftPayload) {
   return draftHasReachableContact(payload) || payload.students.some((student) => student.name.trim());
 }
 
+/**
+ * The unfinished application this browser has been saving, if any. A submitted
+ * application records it so what the team noted while it was unfinished stays
+ * with the family.
+ */
+export function currentEnrollmentDraftId(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(DRAFT_ID_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function saveEnrollmentDraft(payload: EnrollmentDraftPayload) {
   if (typeof window === "undefined") return;
   try {

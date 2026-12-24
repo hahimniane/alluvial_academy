@@ -90,6 +90,8 @@ export type EnrollmentInput = {
   preferredLanguage: string;
   timeZone: string;
   schedulingNotes?: string;
+  /** The unfinished application this one was saved as while the family filled the form. */
+  sourceDraftId?: string | null;
   pricingPlanId?: string;
   pricingPlanLabel?: string;
   trackId?: string;
@@ -317,6 +319,9 @@ async function addEnrollmentDoc(
     },
     studentName: student.name.trim(),
     studentAge: student.age.trim(),
+    // Top level, beside the admins' notes: what they wrote on the unfinished
+    // application is shown with this one.
+    ...(input.sourceDraftId ? { source_draft_id: input.sourceDraftId } : {}),
   });
 }
 

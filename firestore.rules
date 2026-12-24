@@ -59,6 +59,13 @@ service cloud.firestore {
 
     // NOTE: This reads from the users collection, so it cannot be used in the users collection rule
 
+    // Internal notes and ownership on an application are written by admins
+    // only. The public enroll form may create and update the document around
+    // them, never these fields.
+    function staffOnlyApplicationFields() {
+      return ['admin_notes', 'assigned_admin', 'assignment_history'];
+    }
+
     function isAdmin() {
       return isSignedIn() && (
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && isAdminRole(get(/databases/$(database)/documents/users/$(request.auth.uid)).data)) ||
@@ -274,7 +281,7 @@ service cloud.firestore {
 
     // Allow anyone to submit an enrollment (create only)
     match /enrollments/{enrollmentId} {
-      allow create: if true;
+      allow create: if !request.resource.data.keys().hasAny(staffOnlyApplicationFields()) || isAdmin();
       allow read: if isAdmin();
       allow delete: if isAdmin();
       
@@ -325,7 +332,8 @@ service cloud.firestore {
     // held in the applicant's browser, so create/update stay public like the
     // other landing-page forms.
     match /enrollment_drafts/{draftId} {
-      allow create, update: if true;
+      allow create: if !request.resource.data.keys().hasAny(staffOnlyApplicationFields()) || isAdmin();
+      allow update: if !request.resource.data.diff(resource.data).affectedKeys().hasAny(staffOnlyApplicationFields()) || isAdmin();
       allow read, delete: if isAdmin();
     }
 

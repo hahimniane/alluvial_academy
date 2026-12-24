@@ -16,10 +16,13 @@ import { db } from "@/lib/firebase";
 export function ApplicantDetailsDialog({
   enrollmentId,
   studentName,
+  assignedTo,
   onClose,
 }: {
   enrollmentId: string;
   studentName: string;
+  /** The admin who owns the application, as its card names them; empty when nobody does. */
+  assignedTo: string;
   onClose: () => void;
 }) {
   const [data, setData] = useState<Record<string, unknown> | null>(null);
@@ -143,6 +146,7 @@ export function ApplicantDetailsDialog({
                 title="Record"
                 rows={[
                   ["Status", str(metadata.status)],
+                  ["Assigned to", assignedTo],
                   ["Submitted", timestamp(metadata.submittedAt)],
                   ["Source", str(metadata.source)],
                   ["Matched teacher", str(metadata.matchedTeacherName)],

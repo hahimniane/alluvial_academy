@@ -39,6 +39,7 @@ import {
 import { trackEvent } from "@/lib/analytics";
 import {
   completeEnrollmentDraft,
+  currentEnrollmentDraftId,
   draftHasSignal,
   saveEnrollmentDraft,
   type EnrollmentDraftPayload,
@@ -618,6 +619,7 @@ export function ProgramsOverview() {
         preferredLanguage,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
         schedulingNotes: contact.schedulingNotes,
+        sourceDraftId: currentEnrollmentDraftId(),
         pricingPlanId: primarySubject ? legacyPlanForTrack(primarySubject.trackId) : undefined,
         pricingPlanLabel: primarySubject ? pricingLabelForTrack(primarySubject.trackId) : undefined,
         trackId: primarySubject?.trackId ?? "tutoring",
