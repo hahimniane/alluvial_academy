@@ -102,12 +102,49 @@ export function occupantsInHub(hubData = {}) {
   return null; // unknown
 }
 
+const laneOf = (hub = {}) => {
+  const lane = Number(hub.lane);
+  if (Number.isInteger(lane)) return lane;
+  const index = Number(hub.laneIndex);
+  return Number.isInteger(index) ? index + 1 : NaN;
+};
+
+/** The bot said goodbye to this hub, or the backend retired it. */
+export function botHasLeft(hubData = {}) {
+  return String(hubData.status || hubData.bot_status || '').trim() === 'left';
+}
+
+/**
+ * A hub its lane is finished with: the bot left it, and the lane's bot is
+ * reporting from a different hub.
+ *
+ * Its silence is not a fault and there is nothing to bring back. On 2026-12-25
+ * such a hub was read as a zombie bot on three runs in a row; each run found
+ * that a rejoin had failed and a restart was blocked, and pushed "Zoom hub
+ * needs a human" about a meeting the lane had closed on purpose.
+ */
+export function hubFinishedWith(hubDocId, hubsById = {}, now = Date.now()) {
+  const hub = hubsById[hubDocId];
+  if (!hub || !botHasLeft(hub)) return false;
+  const lane = laneOf(hub);
+  if (!Number.isInteger(lane)) return false;
+  return Object.entries(hubsById).some(([otherId, other]) => {
+    if (otherId === hubDocId || laneOf(other) !== lane || botHasLeft(other)) return false;
+    const silent = silenceMs(other, now);
+    return silent !== null && silent <= HEARTBEAT_STALE_MS;
+  });
+}
+
 /**
  * The single source of truth for "is this hub actually broken". Computed from
  * the hub's own documents, never from anything the model said.
+ *
+ * `finishedWith` is the answer of hubFinishedWith for this hub; it needs the
+ * lane's other hubs, which a single document cannot give.
  */
-export function isHubUnhealthy(hubData = {}, now = Date.now()) {
+export function isHubUnhealthy(hubData = {}, now = Date.now(), { finishedWith = false } = {}) {
   if (!isHubInWindow(hubData, now)) return false;
+  if (finishedWith) return false;
   if (hubData.bot_unavailable === true) return true;
   const silent = silenceMs(hubData, now);
   // Never reported at all: the bot has not joined yet, which the backend's
@@ -120,7 +157,9 @@ export function isHubUnhealthy(hubData = {}, now = Date.now()) {
 export function unhealthyHubIds(hubsById = {}, now = Date.now()) {
   return new Set(
     Object.entries(hubsById)
-      .filter(([, hub]) => isHubUnhealthy(hub, now))
+      .filter(([id, hub]) => isHubUnhealthy(hub, now, {
+        finishedWith: hubFinishedWith(id, hubsById, now),
+      }))
       .map(([id]) => id),
   );
 }
@@ -152,13 +191,6 @@ export function parseProposedAction(raw) {
   }
   return { kind: 'report_only' };
 }
-
-const laneOf = (hub = {}) => {
-  const lane = Number(hub.lane);
-  if (Number.isInteger(lane)) return lane;
-  const index = Number(hub.laneIndex);
-  return Number.isInteger(index) ? index + 1 : NaN;
-};
 
 /**
  * The last word on whether an action may run. `context` carries only facts:
@@ -228,9 +260,12 @@ export function assertActionAllowed(action, context = {}) {
   }
 
   // restart_bot_lane — the only genuinely disruptive action.
+  // A hub the lane is finished with has no bot and no meeting: its last head
+  // count is not a reading of anything, and must not hold a restart hostage.
   const laneHubs = Object.entries(hubsById)
     .filter(([, hub]) => laneOf(hub) === action.lane)
-    .filter(([, hub]) => isHubInWindow(hub, now));
+    .filter(([, hub]) => isHubInWindow(hub, now))
+    .filter(([id]) => !hubFinishedWith(id, hubsById, now));
 
   if (laneHubs.length === 0) {
     throw new GuardrailError(`Lane ${action.lane} has no hub in its window; nothing to restart.`);

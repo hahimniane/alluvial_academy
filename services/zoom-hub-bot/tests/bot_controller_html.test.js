@@ -78,7 +78,7 @@ describe('bot_controller.html', () => {
   });
 
   test('reports attempts separately from confirmed room occupancy', () => {
-    expect(html).toContain("controllerVersion = '2026-11-23-fast-recovery-v1'");
+    expect(html).toContain("controllerVersion = '2026-12-25-live-window-end-v1'");
     expect(html).toContain('controllerVersion,');
     expect(html).toContain('routeAttemptCount: actions.length');
     expect(html).toContain('confirmedInRoomCount: inRoomParticipantCount(zoomState)');

@@ -6,6 +6,7 @@ import {
   MAX_ACTIONS_PER_HUB_PER_DAY,
   MAX_ACTIONS_PER_RUN,
   assertActionAllowed,
+  hubFinishedWith,
   isHubUnhealthy,
   occupantsInHub,
   parseProposedAction,
@@ -219,4 +220,86 @@ test('unhealthyHubIds reports exactly the broken hubs', () => {
     a: healthyHub(), b: brokenHub(), c: brokenHub({ window_end: ago(1) }),
   }, NOW);
   assert.deepEqual([...ids], ['b']);
+});
+
+// 2026-12-25, lane 3: the bot left one hub at 2:15 PM and was working the next.
+// The hub it left was still inside its window, silent and flagged unavailable,
+// so three runs in a row read it as a zombie bot, found that a rejoin had
+// failed and a restart was blocked by "1 active occupant" (a head count from
+// before the bot left), and pushed "Zoom hub needs a human" each time.
+const closedHub = (over = {}) => brokenHub({
+  lane: 3,
+  status: 'left',
+  bot_unavailable: true,
+  heartbeat_at: ago(17),
+  stats: { inRoomOccupants: 1 },
+  ...over,
+});
+const nextHub = (over = {}) => healthyHub({ lane: 3, ...over });
+
+test('a hub its lane has finished with is not a broken hub', () => {
+  const hubsById = { closed: closedHub(), next: nextHub() };
+
+  assert.equal(hubFinishedWith('closed', hubsById, NOW), true);
+  assert.equal(hubFinishedWith('next', hubsById, NOW), false);
+  assert.deepEqual([...unhealthyHubIds(hubsById, NOW)], []);
+  assert.throws(
+    () => assertActionAllowed(
+      { kind: 'force_rejoin_hub', hubDocId: 'closed' },
+      { hubsById, now: NOW },
+    ),
+    /nothing to fix/,
+  );
+});
+
+test('the bot working the next hub counts even while Zoom is refusing it', () => {
+  // The bot reports an error every few seconds while it retries; it is on that
+  // hub, not on the one it left.
+  const hubsById = { closed: closedHub(), next: nextHub({ status: 'error' }) };
+
+  assert.equal(hubFinishedWith('closed', hubsById, NOW), true);
+});
+
+test('a hub the bot left is still broken when no bot is anywhere on its lane', () => {
+  for (const hubsById of [
+    { closed: closedHub() },
+    // The other hub on the lane has gone quiet too.
+    { closed: closedHub(), next: nextHub({ heartbeat_at: ago(9) }) },
+    // A healthy hub on a different lane says nothing about this one.
+    { closed: closedHub(), next: nextHub({ lane: 1 }) },
+    // Two closed hubs do not vouch for each other.
+    { closed: closedHub(), next: closedHub({ heartbeat_at: ago(0.5) }) },
+  ]) {
+    assert.equal(hubFinishedWith('closed', hubsById, NOW), false);
+    assert.equal(unhealthyHubIds(hubsById, NOW).has('closed'), true);
+  }
+});
+
+test('a silent hub that never said goodbye is never treated as finished with', () => {
+  const hubsById = { quiet: brokenHub({ lane: 3 }), next: nextHub() };
+
+  assert.equal(hubFinishedWith('quiet', hubsById, NOW), false);
+  assert.equal(unhealthyHubIds(hubsById, NOW).has('quiet'), true);
+});
+
+test('a closed hub\'s old head count does not hold a lane restart hostage', () => {
+  const dead = brokenHub({ lane: 2 });
+  const closed = closedHub({ lane: 2 });
+  const context = { hubsById: { dead, closed }, now: NOW };
+  // Nothing on lane 2 is reporting, so the closed hub is not "finished with"
+  // and its count still blocks: unknown or stale occupancy is treated as people.
+  assert.throws(
+    () => assertActionAllowed({ kind: 'restart_bot_lane', lane: 2 }, context),
+    /still reports 1 person/,
+  );
+  // With the lane's bot reporting from another hub, the closed hub is out of
+  // the picture and the broken hub is judged on its own evidence.
+  const working = healthyHub({ lane: 2, heartbeat_at: ago(1) });
+  assert.throws(
+    () => assertActionAllowed(
+      { kind: 'restart_bot_lane', lane: 2 },
+      { hubsById: { dead, closed, working }, now: NOW },
+    ),
+    /too soon to restart/,
+  );
 });
