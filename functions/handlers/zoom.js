@@ -48,10 +48,11 @@ const ZOOM_HUB_FORCE_REJOIN_THROTTLE_MS = 3 * 60 * 1000;
 // joined 65 times and the only refusals were that day's lockout. One still
 // going after a minute and a half is not going to clear by itself.
 const ZOOM_HUB_JOIN_REFUSED_RELEASE_MS = 90 * 1000;
-// A refused bot tries again every 10 seconds at first and about every 35 after
-// two and a half minutes. A latest refusal older than two of those is a bot
-// that has stopped trying this hub, most likely because it was sent elsewhere.
-const ZOOM_HUB_JOIN_REFUSAL_CURRENT_MS = 75 * 1000;
+// On 2026-12-25 the refused bot reported every 15 seconds for the first two and
+// a half minutes and every 35 after that. This allows one report to go missing
+// at the slower pace; a bot quiet for longer has stopped trying this hub, most
+// likely because it was sent elsewhere.
+const ZOOM_HUB_JOIN_REFUSAL_CURRENT_MS = 90 * 1000;
 // Closed meetings asked about per locked-out hub per watchdog run.
 const ZOOM_HUB_HOST_RELEASE_MAX_LOOKUPS = 6;
 const ZOOM_HUB_STATUS_LOOKBACK_MS = 24 * 60 * 60 * 1000;
@@ -3032,8 +3033,9 @@ const _fallBackToSingleZoomMeeting = async ({
 };
 
 /**
- * The latest moment this hub's window must stay open for the classes that were
- * moved into its spare rooms, or null when none of them needs more time.
+ * How long this hub's window must stay open for classes that hold a room in it
+ * without being one of its own segment's classes, or null when nothing more
+ * than the segment's own window is needed.
  *
  * Provisioning works a hub's window out from its own segment's classes and
  * writes it over whatever is there. A class moved in from another hub is not
@@ -3042,40 +3044,59 @@ const _fallBackToSingleZoomMeeting = async ({
  * segment's end. Same outcome as the 2026-12-25 lane 3 failure, by a second
  * route.
  *
- * A class that cannot be read is assumed to still be owed the time the hub
- * already promises: closing late costs a few minutes of an idle meeting,
- * closing early drops a lesson.
+ * This only ever keeps time the hub already promises, it never adds any: the
+ * move that brought the class in is what extends the window, and that move is
+ * checked against Zoom's meeting lifetime. So a class rescheduled to next week
+ * while still listed here cannot hold the hub open past the window it has.
+ *
+ * A class that cannot be read is assumed to still need the time: closing late
+ * costs a few minutes of an idle meeting, closing early drops a lesson.
  */
-const _hubWindowEndOwedToMovedInClasses = async ({ hubData = {}, skipShiftIds = [] } = {}) => {
-  const skip = new Set((skipShiftIds || []).map((id) => String(id || '').trim()).filter(Boolean));
+const _hubWindowEndOwedToMovedInClasses = async ({
+  hubData = {},
+  rooms = [],
+  spares = {},
+  ownShiftIds = [],
+  computedWindowEnd = null,
+  now = new Date(),
+} = {}) => {
+  const nowMs = now.getTime();
+  const promisedEnd = _toDate(hubData.window_end || hubData.windowEnd);
+  if (!promisedEnd || promisedEnd.getTime() <= nowMs) return null;
+  const promisedMs = promisedEnd.getTime();
+  // The usual case: the segment's own classes already need all of it.
+  if (computedWindowEnd && promisedMs <= computedWindowEnd.getTime()) return null;
+
+  const own = new Set(
+    (ownShiftIds || []).map((id) => String(id || '').trim()).filter(Boolean),
+  );
   const holders = new Set();
-  const spares = hubData.spares && typeof hubData.spares === 'object' ? hubData.spares : {};
-  for (const holder of Object.values(spares)) {
-    const id = String(holder || '').trim();
-    if (id && !id.startsWith('__spare_')) holders.add(id);
+  const consider = (value) => {
+    const id = String(value || '').trim();
+    if (id && !id.startsWith('__spare_') && !own.has(id)) holders.add(id);
+  };
+  // Any room counts, not only a spare one: a class split off this segment
+  // keeps its ordinary room here and is moved back in without taking a spare.
+  for (const room of Array.isArray(rooms) ? rooms : []) {
+    consider(room?.shiftId || room?.shift_id);
   }
-  for (const room of Array.isArray(hubData.rooms) ? hubData.rooms : []) {
-    if (room?.spare !== true) continue;
-    const id = String(room.shiftId || room.shift_id || '').trim();
-    if (id && !id.startsWith('__spare_')) holders.add(id);
+  for (const holder of Object.values(spares && typeof spares === 'object' ? spares : {})) {
+    consider(holder);
   }
-  for (const id of skip) holders.delete(id);
   if (holders.size === 0) return null;
 
-  const nowMs = Date.now();
-  const promisedEnd = _toDate(hubData.window_end || hubData.windowEnd);
-  const promisedMs = promisedEnd && promisedEnd.getTime() > nowMs ? promisedEnd.getTime() : 0;
   let owedMs = 0;
   await Promise.all([...holders].map(async (holderId) => {
     try {
       const snap = await admin.firestore().collection('teaching_shifts').doc(holderId).get();
       if (!snap.exists) return;
-      const end = _toDate((snap.data() || {}).shift_end || (snap.data() || {}).shiftEnd);
+      const data = snap.data() || {};
+      const end = _toDate(data.shift_end || data.shiftEnd);
       if (!end) return;
       const neededMs = end.getTime() + ZOOM_HUB_WINDOW_PADDING_MS;
-      if (neededMs > nowMs) owedMs = Math.max(owedMs, neededMs);
+      if (neededMs > nowMs) owedMs = Math.max(owedMs, Math.min(neededMs, promisedMs));
     } catch (err) {
-      owedMs = Math.max(owedMs, promisedMs);
+      owedMs = promisedMs;
     }
   }));
   return owedMs > 0 ? new Date(owedMs) : null;
@@ -3691,7 +3712,13 @@ const ensureZoomHubMeeting = async ({
   // The window worked out above covers this segment's own classes. A class
   // moved into a spare room may run later than all of them, and the hub stays
   // open for it too.
-  const owedWindowEnd = await _hubWindowEndOwedToMovedInClasses({ hubData });
+  const owedWindowEnd = await _hubWindowEndOwedToMovedInClasses({
+    hubData,
+    rooms,
+    spares: nextSpares,
+    ownShiftIds: [...roomPlan.shiftDocs.map((doc) => doc.id), shiftId],
+    computedWindowEnd: windowInfo.windowEnd,
+  });
   const windowEndToWrite = owedWindowEnd &&
     owedWindowEnd.getTime() > windowInfo.windowEnd.getTime()
     ? owedWindowEnd
