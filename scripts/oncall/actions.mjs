@@ -114,25 +114,33 @@ export function botHasLeft(hubData = {}) {
   return String(hubData.status || hubData.bot_status || '').trim() === 'left';
 }
 
+/** Rooms open and reporting: the hub is taking classes right now. */
+export function hubIsServing(hubData = {}, now = Date.now()) {
+  if (String(hubData.status || hubData.bot_status || '').trim() !== 'roomsOpen') return false;
+  const silent = silenceMs(hubData, now);
+  return silent !== null && silent <= HEARTBEAT_STALE_MS;
+}
+
 /**
  * A hub its lane is finished with: the bot left it, and the lane's bot is
- * reporting from a different hub.
+ * serving a different hub, which takes in this hub's classes as they join.
  *
  * Its silence is not a fault and there is nothing to bring back. On 2026-12-25
  * such a hub was read as a zombie bot on three runs in a row; each run found
  * that a rejoin had failed and a restart was blocked, and pushed "Zoom hub
  * needs a human" about a meeting the lane had closed on purpose.
+ *
+ * A bot that is only trying to get into another hub does not count. The lane
+ * is not being served then, and that is a fault. Mirrors
+ * laneBotIsServingAnotherHub in functions/handlers/zoom.js.
  */
 export function hubFinishedWith(hubDocId, hubsById = {}, now = Date.now()) {
   const hub = hubsById[hubDocId];
   if (!hub || !botHasLeft(hub)) return false;
   const lane = laneOf(hub);
   if (!Number.isInteger(lane)) return false;
-  return Object.entries(hubsById).some(([otherId, other]) => {
-    if (otherId === hubDocId || laneOf(other) !== lane || botHasLeft(other)) return false;
-    const silent = silenceMs(other, now);
-    return silent !== null && silent <= HEARTBEAT_STALE_MS;
-  });
+  return Object.entries(hubsById).some(([otherId, other]) =>
+    otherId !== hubDocId && laneOf(other) === lane && hubIsServing(other, now));
 }
 
 /**

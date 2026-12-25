@@ -252,12 +252,14 @@ test('a hub its lane has finished with is not a broken hub', () => {
   );
 });
 
-test('the bot working the next hub counts even while Zoom is refusing it', () => {
-  // The bot reports an error every few seconds while it retries; it is on that
-  // hub, not on the one it left.
-  const hubsById = { closed: closedHub(), next: nextHub({ status: 'error' }) };
-
-  assert.equal(hubFinishedWith('closed', hubsById, NOW), true);
+test('a bot that is only trying to get into the next hub is not serving the lane', () => {
+  // Zoom is refusing it, or it has joined and not opened rooms yet. Either
+  // way nobody on this lane has a classroom, and that is still a fault.
+  for (const status of ['error', 'joined', 'scheduled']) {
+    const hubsById = { closed: closedHub(), next: nextHub({ status }) };
+    assert.equal(hubFinishedWith('closed', hubsById, NOW), false);
+    assert.equal(unhealthyHubIds(hubsById, NOW).has('closed'), true);
+  }
 });
 
 test('a hub the bot left is still broken when no bot is anywhere on its lane', () => {

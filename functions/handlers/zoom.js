@@ -48,6 +48,10 @@ const ZOOM_HUB_FORCE_REJOIN_THROTTLE_MS = 3 * 60 * 1000;
 // joined 65 times and the only refusals were that day's lockout. One still
 // going after a minute and a half is not going to clear by itself.
 const ZOOM_HUB_JOIN_REFUSED_RELEASE_MS = 90 * 1000;
+// A refused bot tries again every 10 seconds at first and about every 35 after
+// two and a half minutes. A latest refusal older than two of those is a bot
+// that has stopped trying this hub, most likely because it was sent elsewhere.
+const ZOOM_HUB_JOIN_REFUSAL_CURRENT_MS = 75 * 1000;
 // Closed meetings asked about per locked-out hub per watchdog run.
 const ZOOM_HUB_HOST_RELEASE_MAX_LOOKUPS = 6;
 const ZOOM_HUB_STATUS_LOOKBACK_MS = 24 * 60 * 60 * 1000;
@@ -2042,20 +2046,21 @@ const _hubBotHasLeft = (hubData = {}) =>
  * Zoom is turning this hub's bot away at the door, right now.
  *
  * `bot_join_refused_since` is when the run of refusals began and
- * `bot_join_refused_at` is the latest one. The bot retries every 10 to 30
- * seconds, so a latest refusal older than the stale threshold is history, not
- * a lane that is locked out.
+ * `bot_join_refused_at` is the latest one. The bot keeps retrying, so a latest
+ * refusal older than ZOOM_HUB_JOIN_REFUSAL_CURRENT_MS is history, not a lane
+ * that is locked out.
  */
 const _hubJoinRefusal = (hubData = {}, now = new Date()) => {
   if (String(hubData.status || hubData.bot_status || '').trim() !== 'error') return null;
   const since = _toDate(hubData.bot_join_refused_since || hubData.botJoinRefusedSince);
   const latest = _toDate(hubData.bot_join_refused_at || hubData.botJoinRefusedAt);
   if (!since || !latest) return null;
-  if (latest.getTime() + ZOOM_HUB_BOT_STALE_MS < now.getTime()) return null;
+  if (latest.getTime() + ZOOM_HUB_JOIN_REFUSAL_CURRENT_MS < now.getTime()) return null;
   const detail = (hubData.bot_join_refusal && typeof hubData.bot_join_refusal === 'object')
     ? hubData.bot_join_refusal
     : {};
-  const code = Number(detail.code);
+  const hasCode = detail.code !== null && detail.code !== undefined && detail.code !== '';
+  const code = hasCode ? Number(detail.code) : NaN;
   const message = String(detail.message || '').trim();
   return {
     forMs: Math.max(0, now.getTime() - since.getTime()),
@@ -3026,6 +3031,56 @@ const _fallBackToSingleZoomMeeting = async ({
   };
 };
 
+/**
+ * The latest moment this hub's window must stay open for the classes that were
+ * moved into its spare rooms, or null when none of them needs more time.
+ *
+ * Provisioning works a hub's window out from its own segment's classes and
+ * writes it over whatever is there. A class moved in from another hub is not
+ * one of those, so the next join by one of the hub's own classes took back the
+ * extra time the moved-in class had been given, and the hub closed on it at the
+ * segment's end. Same outcome as the 2026-12-25 lane 3 failure, by a second
+ * route.
+ *
+ * A class that cannot be read is assumed to still be owed the time the hub
+ * already promises: closing late costs a few minutes of an idle meeting,
+ * closing early drops a lesson.
+ */
+const _hubWindowEndOwedToMovedInClasses = async ({ hubData = {}, skipShiftIds = [] } = {}) => {
+  const skip = new Set((skipShiftIds || []).map((id) => String(id || '').trim()).filter(Boolean));
+  const holders = new Set();
+  const spares = hubData.spares && typeof hubData.spares === 'object' ? hubData.spares : {};
+  for (const holder of Object.values(spares)) {
+    const id = String(holder || '').trim();
+    if (id && !id.startsWith('__spare_')) holders.add(id);
+  }
+  for (const room of Array.isArray(hubData.rooms) ? hubData.rooms : []) {
+    if (room?.spare !== true) continue;
+    const id = String(room.shiftId || room.shift_id || '').trim();
+    if (id && !id.startsWith('__spare_')) holders.add(id);
+  }
+  for (const id of skip) holders.delete(id);
+  if (holders.size === 0) return null;
+
+  const nowMs = Date.now();
+  const promisedEnd = _toDate(hubData.window_end || hubData.windowEnd);
+  const promisedMs = promisedEnd && promisedEnd.getTime() > nowMs ? promisedEnd.getTime() : 0;
+  let owedMs = 0;
+  await Promise.all([...holders].map(async (holderId) => {
+    try {
+      const snap = await admin.firestore().collection('teaching_shifts').doc(holderId).get();
+      if (!snap.exists) return;
+      const end = _toDate((snap.data() || {}).shift_end || (snap.data() || {}).shiftEnd);
+      if (!end) return;
+      const neededMs = end.getTime() + ZOOM_HUB_WINDOW_PADDING_MS;
+      if (neededMs > nowMs) owedMs = Math.max(owedMs, neededMs);
+    } catch (err) {
+      owedMs = Math.max(owedMs, promisedMs);
+    }
+  }));
+  return owedMs > 0 ? new Date(owedMs) : null;
+};
+
 const _hubWindowExtensionForShift = (hubData = {}, shiftData = {}) => {
   const shiftStart = _toDate(shiftData.shift_start || shiftData.shiftStart);
   const shiftEnd = _toDate(shiftData.shift_end || shiftData.shiftEnd);
@@ -3633,6 +3688,14 @@ const ensureZoomHubMeeting = async ({
   if (roomPlan.assignedSpareName) {
     nextSpares[roomPlan.assignedSpareName] = shiftId;
   }
+  // The window worked out above covers this segment's own classes. A class
+  // moved into a spare room may run later than all of them, and the hub stays
+  // open for it too.
+  const owedWindowEnd = await _hubWindowEndOwedToMovedInClasses({ hubData });
+  const windowEndToWrite = owedWindowEnd &&
+    owedWindowEnd.getTime() > windowInfo.windowEnd.getTime()
+    ? owedWindowEnd
+    : windowInfo.windowEnd;
   await hubRef.set({
     dayKey: meta.dayKey,
     blockIndex: meta.blockIndex,
@@ -3647,8 +3710,8 @@ const ensureZoomHubMeeting = async ({
     segment_end: admin.firestore.Timestamp.fromDate(meta.segmentEnd || windowInfo.windowEnd),
     segment_shift_ids: meta.segmentShiftIds || [],
     window_start: admin.firestore.Timestamp.fromDate(windowInfo.windowStart),
-    window_end: admin.firestore.Timestamp.fromDate(windowInfo.windowEnd),
-    expire_at: _hubExpireAt(windowInfo.windowEnd),
+    window_end: admin.firestore.Timestamp.fromDate(windowEndToWrite),
+    expire_at: _hubExpireAt(windowEndToWrite),
     ...assignedClassFields,
     laneIndex: meta.laneIndex,
     lane: meta.lane,
@@ -5334,6 +5397,12 @@ const _hubLastActivityMs = (hubData = {}) => Math.max(
  * is in it is never a candidate, and neither is one whose bot merely went
  * quiet: that one may still hold a class within its time, and the dead-bot
  * recovery owns it.
+ *
+ * "Closed" is judged on what the hub is now, never on `ended_at`. Nothing
+ * clears that field, and provisioning reuses a hub doc and its meeting number
+ * when a later class joins its segment: a hub ended at 1:00 PM can be hosting
+ * a class again at 1:20 PM with `ended_at` still set. Its status is what
+ * changes, to joined and roomsOpen, the moment the bot is back in it.
  */
 const _closedHubsOnSameHost = ({ hubDocId, hubData, hubDocs, now }) => {
   const seenMeetings = new Set([_hubMeetingNumber(hubData)]);
@@ -5347,8 +5416,10 @@ const _closedHubsOnSameHost = ({ hubDocId, hubData, hubDocs, now }) => {
         _hubHeartbeatFresh(data, now);
       if (botIsInIt) return false;
       const windowEnd = _toDate(data.window_end || data.windowEnd);
+      // Past its window a meeting is over for everyone by policy; the watchdog
+      // ends it there whoever is inside.
       const windowOver = Boolean(windowEnd) && windowEnd.getTime() < now.getTime();
-      return status === 'left' || Boolean(data.ended_at || data.endedAt) || windowOver;
+      return status === 'left' || windowOver;
     })
     .sort((first, second) => _hubLastActivityMs(second.data) - _hubLastActivityMs(first.data))
     .filter(({ data }) => {
@@ -5391,6 +5462,25 @@ const _releaseHostAccountForRefusedHub = async ({ hubDoc, hubData, hubDocs, now 
       started = false;
     }
     if (!started) continue;
+    // The scan this run works from is seconds old by now, and asking Zoom took
+    // more. Look again before ending anything: the bot may have been sent back
+    // into this hub, or let into the one that was refusing it.
+    try {
+      const [refusedNow, closedNow] = await Promise.all([hubDoc.ref.get(), doc.ref.get()]);
+      const checkedAt = new Date();
+      const stillRefused = refusedNow.exists &&
+        Boolean(_hubJoinRefusal(refusedNow.data() || {}, checkedAt)?.hostBusy);
+      const stillClosed = closedNow.exists && _closedHubsOnSameHost({
+        hubDocId: hubDoc.id,
+        hubData,
+        hubDocs: [closedNow],
+        now: checkedAt,
+      }).length === 1;
+      if (!stillRefused || !stillClosed) continue;
+    } catch (err) {
+      // Could not look again, so nothing is ended on the older picture.
+      continue;
+    }
     try {
       await zoomClient.endMeeting(meetingNumber);
       await doc.ref.set({
@@ -5458,20 +5548,22 @@ const watchZoomHubBots = onSchedule({
     if (prev === undefined || blockIndex > prev) laneNewestActiveBlock.set(lane, blockIndex);
   }
 
-  // Where each lane's bot is reporting from right now. A lane has one bot, so a
-  // hub the bot has left while it reports from another hub on the same lane is
-  // a hub it is finished with, not a bot that went quiet.
-  const laneReportingHubIds = new Map();
+  // Where each lane's bot is serving classes right now: rooms open, reporting.
+  // A lane has one bot, so a hub the bot has left while it serves another hub
+  // on the same lane is a hub it is finished with, not a bot that went quiet.
+  // A bot that is only trying to get into another hub does not count: the lane
+  // is not being served, and the recovery and the page below still apply.
+  const laneServingHubIds = new Map();
   for (const doc of snapshot.docs) {
     const d = doc.data() || {};
     const lane = Number(d.lane ?? d.laneIndex);
     if (!Number.isFinite(lane)) continue;
-    if (_hubStatusValue(d) === 'left' || !_hubHeartbeatFresh(d, now)) continue;
-    if (!laneReportingHubIds.has(lane)) laneReportingHubIds.set(lane, new Set());
-    laneReportingHubIds.get(lane).add(doc.id);
+    if (!_hubIsLiveForJoin(d, now)) continue;
+    if (!laneServingHubIds.has(lane)) laneServingHubIds.set(lane, new Set());
+    laneServingHubIds.get(lane).add(doc.id);
   }
-  const laneBotIsOnAnotherHub = (lane, hubDocId) => {
-    const ids = laneReportingHubIds.get(lane);
+  const laneBotIsServingAnotherHub = (lane, hubDocId) => {
+    const ids = laneServingHubIds.get(lane);
     if (!ids) return false;
     for (const id of ids) {
       if (id !== hubDocId) return true;
@@ -5684,13 +5776,13 @@ const watchZoomHubBots = onSchedule({
       continue;
     }
 
-    // The bot left this hub on purpose and is working another hub on the same
-    // lane. There is nothing to bring back, so none of the recovery below
-    // applies. Without this the watchdog asked a bot that was busy elsewhere to
-    // rejoin every four minutes, declared it dead, and paged "Zoom hub bot did
-    // not come back" for a meeting the lane had closed itself (2026-12-25,
-    // while the real fault was on the hub the bot had moved to).
-    if (status === 'left' && Number.isFinite(lane) && laneBotIsOnAnotherHub(lane, doc.id)) {
+    // The bot left this hub on purpose and is serving another hub on the same
+    // lane, which takes in this hub's classes as they join. There is nothing
+    // to bring back, so none of the recovery below applies. Without this the
+    // watchdog asked a bot that was busy elsewhere to rejoin every four
+    // minutes, declared it dead, and went on reporting "Zoom hub bot did not
+    // come back" for a meeting the lane had closed itself (2026-12-25).
+    if (status === 'left' && Number.isFinite(lane) && laneBotIsServingAnotherHub(lane, doc.id)) {
       const settledPatch = {};
       if (data.bot_unavailable === true) settledPatch.bot_unavailable = false;
       if (data.bot_stale_since) settledPatch.bot_stale_since = null;
@@ -5736,10 +5828,10 @@ const watchZoomHubBots = onSchedule({
           },
         });
         alertCount += 1;
-        continue;
       }
-      // Nothing we closed is in the way, and the bot has been kept out for as
-      // long as a silent bot gets before it is called dead. That needs a person.
+      // The bot has been kept out for as long as a silent bot gets before it is
+      // called dead. That needs a person, whether or not something was ended
+      // just now: ending it has evidently not been enough so far.
       if (joinRefusal.forMs >= ZOOM_HUB_BOT_DEAD_MS) {
         await _sendZoomHubAdminAlert({
           alertId: `${doc.id}_bot_cannot_join`,
@@ -5749,7 +5841,7 @@ const watchZoomHubBots = onSchedule({
             `${Math.round(joinRefusal.forMs / 60000)} minutes` +
             `${joinRefusal.message ? ` ("${joinRefusal.message}")` : ''}. ` +
             'No class can enter this lane until the bot gets in' +
-            (joinRefusal.hostBusy
+            (joinRefusal.hostBusy && released.length === 0
               ? ', and none of the meetings this lane closed is the one holding its Zoom account.'
               : '.'),
           data: alertData,
@@ -5757,6 +5849,7 @@ const watchZoomHubBots = onSchedule({
         alertCount += 1;
         continue;
       }
+      if (released.length > 0) continue;
     }
 
     if (isPoisoned) {
@@ -6678,6 +6771,7 @@ module.exports = {
     _hubBotHasLeft,
     _hubJoinRefusal,
     _closedHubsOnSameHost,
+    _hubWindowEndOwedToMovedInClasses,
     _hubHasRemainingAssignedClasses,
     _laneIndexForShift,
     _loadZoomHubBlockConfig,
