@@ -467,6 +467,11 @@ const zoomHubBotAssignments = onRequest({
       // rejoin a fresh instance. Returned in ms so the bot can compare it to
       // when its current page loaded.
       forceRejoinAt: _msOfOrNull(hubData.force_rejoin_at || hubData.forceRejoinAt),
+      // The hub's window end as it stands now. A page is loaded with the end
+      // of the day it joined, and later classes moved into the hub push the
+      // real end out; the page leaves on this one, not on the one it was
+      // born with. See the 2026-12-25 note in bot_controller.html.
+      windowEnd: _toDate(hubData.window_end || hubData.windowEnd)?.toISOString() || null,
     });
   } catch (err) {
     console.error('[ZoomHubBot] assignments failed:', err);
@@ -549,6 +554,33 @@ const _recordPresenceTransitions = async ({
     console.warn(`[ZoomHubBot] could not record presence transitions for ${hubDocId}: ${err.message || err}`);
     return 0;
   }
+};
+
+/**
+ * What Zoom said when it refused the bot's join, or null for any other report.
+ *
+ * The page sends the refusal as an object, and `error` arrives as the useless
+ * string "[object Object]"; the readable part is in `error_detail`. Only the
+ * code and the message are taken from it. Other SDK errors can carry the
+ * session's tokens, so nothing else in that field is ever stored.
+ */
+const _joinRefusalFrom = (body = {}) => {
+  if (String(body?.status || '').trim() !== 'error') return null;
+  let detail = body.error_detail ?? body.errorDetail;
+  if (typeof detail === 'string') {
+    try {
+      detail = JSON.parse(detail);
+    } catch (_) {
+      return null;
+    }
+  }
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return null;
+  if (String(detail.method || '').trim() !== 'join') return null;
+  const rawCode = detail.errorCode;
+  const code = rawCode === null || rawCode === undefined || rawCode === ''
+    ? null
+    : _safeNumberOrNull(rawCode);
+  return { code, message: _safeText(detail.errorMessage, 160) };
 };
 
 const zoomHubBotState = onRequest({
@@ -693,6 +725,43 @@ const zoomHubBotState = onRequest({
       // Leaving it would have a class counting down to a moment already past.
       nextData.bot_rejoin_expected_at = null;
       nextData.bot_recycle_reason = null;
+      // It got in, so whatever was refusing it has stopped.
+      if (hubData.bot_join_refused_since || hubData.bot_join_refused_at || hubData.bot_join_refusal) {
+        nextData.bot_join_refused_since = null;
+        nextData.bot_join_refused_at = null;
+        nextData.bot_join_refusal = null;
+      }
+    }
+    // Zoom turned the bot away at the door. Until 2026-12-25 this was stored as
+    // "[object Object]" and nothing acted on it: a lane was refused 24 times in
+    // 12 minutes ("Already has other meetings in progress") and the only alert
+    // written was about a different hub. The watchdog reads these fields to see
+    // that a lane is locked out, and for how long.
+    const joinRefusal = _joinRefusalFrom(req.body);
+    if (joinRefusal) {
+      nextData.bot_error = _safeText(
+        `Zoom refused the join: ${joinRefusal.code ?? ''} ${joinRefusal.message}`,
+        200,
+      );
+      nextData.bot_join_refusal = joinRefusal;
+      nextData.bot_join_refused_at = admin.firestore.FieldValue.serverTimestamp();
+      // The bot retries every 10 to 30 seconds, so a refusal that follows a gap
+      // longer than that is a new run, not the old one still going. Counting
+      // from the old start would make a first refusal look minutes long.
+      const previousRefusalMs = _msOf(hubData.bot_join_refused_at);
+      const sameRun = Boolean(hubData.bot_join_refused_since) &&
+        previousRefusalMs > 0 &&
+        Date.now() - previousRefusalMs <= ZOOM_HUB_STALE_MS;
+      if (!sameRun) {
+        nextData.bot_join_refused_since = admin.firestore.FieldValue.serverTimestamp();
+      }
+    }
+    if (status === 'left') {
+      // The bot is gone and the meeting is ended below, so nobody is inside.
+      // `stats` is merged into the stored map, so without this the head count
+      // from the bot's last routing report outlived it, and the lane went on
+      // being directed at a hub with no host for two more minutes.
+      nextData.stats = { ...(req.body?.stats || {}), inRoomOccupants: 0 };
     }
     if (hasRoomIds) {
       nextData.boIdByRoomName = boIdByRoomName;
@@ -787,5 +856,6 @@ module.exports = {
     _shiftsStillOwedTime,
     _botMemberFromDoc,
     _stableStringify,
+    _joinRefusalFrom,
   },
 };

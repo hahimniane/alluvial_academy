@@ -483,3 +483,177 @@ describe('a class that has finished', () => {
     expect(presenceEvents().filter((e) => e.type === 'departed')).toHaveLength(1);
   });
 });
+
+// 2026-12-25, lane 3. Three things in this endpoint let one closed meeting
+// lock a lane out of its next one for 14 minutes; each is pinned here.
+describe('a hub window that moved after the page loaded', () => {
+  const { zoomHubBotAssignments } = require('../handlers/zoom_hub_bot');
+
+  const getRequest = (query) => ({
+    method: 'GET',
+    query,
+    get: (header) => (header.toLowerCase() === 'x-bot-key' ? 'test-bot-key' : undefined),
+    headers: { 'x-bot-key': 'test-bot-key' },
+  });
+
+  test('assignments carry the window end as it stands now', async () => {
+    // The page is loaded with the end the hub had that minute. A class moved in
+    // later pushed the real end out by an hour and the page never heard: it
+    // left at the old end and took a running class with it.
+    const liveEnd = new Date(Date.now() + 60 * 60 * 1000);
+    stores.hub_meetings.set('extended_hub', {
+      lane: 3,
+      status: 'roomsOpen',
+      window_end: makeTimestamp(liveEnd),
+      rooms: [{ shiftId: 'class_1', name: 'Room 1' }],
+      bot_assignments_cache: { members: [] },
+    });
+
+    const res = makeResponse();
+    await zoomHubBotAssignments(getRequest({ hubDocId: 'extended_hub' }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.windowEnd).toBe(liveEnd.toISOString());
+  });
+
+  test('a hub with no window answers null rather than an invalid date', async () => {
+    stores.hub_meetings.set('windowless_hub', {
+      lane: 3,
+      status: 'roomsOpen',
+      bot_assignments_cache: { members: [] },
+    });
+
+    const res = makeResponse();
+    await zoomHubBotAssignments(getRequest({ hubDocId: 'windowless_hub' }), res);
+
+    expect(res.body.windowEnd).toBeNull();
+  });
+});
+
+describe('Zoom refusing the bot at the door', () => {
+  const refusal = (over = {}) => ({
+    hubDocId: 'next_hub',
+    status: 'error',
+    // What the page really sends: the object stringified to nothing useful,
+    // with the readable part beside it.
+    error: '[object Object]',
+    error_detail: JSON.stringify({
+      method: 'join',
+      errorCode: 3000,
+      errorMessage: 'Already has other meetings in progress.',
+    }),
+    ...over,
+  });
+
+  beforeEach(() => {
+    stores.hub_meetings.set('next_hub', { lane: 3, status: 'scheduled', meetingNumber: '456' });
+  });
+
+  test('is stored as what Zoom said, with when it began', async () => {
+    await zoomHubBotState(makeRequest(refusal()), makeResponse());
+
+    const hub = stores.hub_meetings.get('next_hub');
+    expect(hub.bot_error).toBe('Zoom refused the join: 3000 Already has other meetings in progress.');
+    expect(hub.bot_join_refusal).toEqual({
+      code: 3000,
+      message: 'Already has other meetings in progress.',
+    });
+    expect(hub.bot_join_refused_since).toBeTruthy();
+    expect(hub.bot_join_refused_at).toBeTruthy();
+  });
+
+  test('keeps its start while the refusals keep coming', async () => {
+    const began = makeTimestamp(new Date(Date.now() - 100 * 1000));
+    Object.assign(stores.hub_meetings.get('next_hub'), {
+      status: 'error',
+      bot_join_refused_since: began,
+      bot_join_refused_at: makeTimestamp(new Date(Date.now() - 30 * 1000)),
+    });
+
+    await zoomHubBotState(makeRequest(refusal()), makeResponse());
+
+    expect(stores.hub_meetings.get('next_hub').bot_join_refused_since).toBe(began);
+  });
+
+  test('starts counting again after a gap, so a first refusal never looks minutes long', async () => {
+    const lastTime = makeTimestamp(new Date(Date.now() - 3 * 60 * 60 * 1000));
+    Object.assign(stores.hub_meetings.get('next_hub'), {
+      status: 'error',
+      bot_join_refused_since: lastTime,
+      bot_join_refused_at: makeTimestamp(new Date(Date.now() - 3 * 60 * 60 * 1000 + 20 * 1000)),
+    });
+
+    await zoomHubBotState(makeRequest(refusal()), makeResponse());
+
+    const since = stores.hub_meetings.get('next_hub').bot_join_refused_since;
+    expect(since).not.toBe(lastTime);
+    expect(Date.now() - since.toDate().getTime()).toBeLessThan(5000);
+  });
+
+  test('is cleared the moment the bot gets in', async () => {
+    await zoomHubBotState(makeRequest(refusal()), makeResponse());
+    await zoomHubBotState(makeRequest({ hubDocId: 'next_hub', status: 'joined' }), makeResponse());
+
+    const hub = stores.hub_meetings.get('next_hub');
+    expect(hub.bot_join_refused_since).toBeNull();
+    expect(hub.bot_join_refused_at).toBeNull();
+    expect(hub.bot_join_refusal).toBeNull();
+    expect(hub.bot_error).toBeNull();
+  });
+
+  test('never stores anything but the code and the message', async () => {
+    // The SDK's own error objects carry the session's tokens.
+    await zoomHubBotState(makeRequest(refusal({
+      error_detail: JSON.stringify({
+        method: 'join',
+        errorCode: 3000,
+        errorMessage: 'Already has other meetings in progress.',
+        zak: 'SECRET_ZAK_TOKEN',
+        result: { zsk: 'SECRET_ZSK_TOKEN' },
+      }),
+    })), makeResponse());
+
+    const stored = JSON.stringify(stores.hub_meetings.get('next_hub'));
+    expect(stored).not.toContain('SECRET_ZAK_TOKEN');
+    expect(stored).not.toContain('SECRET_ZSK_TOKEN');
+  });
+
+  test('any other error is not read as a refusal', async () => {
+    await zoomHubBotState(makeRequest({
+      hubDocId: 'next_hub',
+      status: 'error',
+      error: 'breakout_rooms_unreadable_occupancy_detected',
+      error_detail: 'breakout_rooms_unreadable_occupancy_detected',
+    }), makeResponse());
+
+    const hub = stores.hub_meetings.get('next_hub');
+    expect(hub.bot_join_refused_since).toBeUndefined();
+    expect(hub.bot_error).toBe('breakout_rooms_unreadable_occupancy_detected');
+  });
+});
+
+describe('a bot that has left its hub', () => {
+  test('takes its last head count with it', async () => {
+    // The stats map is merged, so the count from the bot's last routing report
+    // outlived the bot. The lane went on being directed at a hub with no host
+    // for two more minutes, because it still appeared to hold a class.
+    stores.hub_meetings.set('closing_hub', {
+      lane: 3,
+      status: 'roomsOpen',
+      bot_status: 'roomsOpen',
+      meetingNumber: '789',
+      heartbeat_at: makeTimestamp(new Date(Date.now() - 5 * 1000)),
+      stats: { inRoomOccupants: 2, liveRoomCount: 19 },
+    });
+
+    await zoomHubBotState(makeRequest({
+      hubDocId: 'closing_hub',
+      status: 'left',
+      stats: { lane: '3', roomsOpened: true, joined: true },
+    }), makeResponse());
+
+    const hub = stores.hub_meetings.get('closing_hub');
+    expect(hub.status).toBe('left');
+    expect(hub.stats.inRoomOccupants).toBe(0);
+  });
+});

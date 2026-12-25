@@ -142,7 +142,7 @@
       const assignedNotJoinedByParticipant = new Map();
       const assignedNotJoinedThresholdMs = 20000;
       let assignedNotJoinedRepairAttempts = 0;
-      const controllerVersion = '2026-11-23-fast-recovery-v1';
+      const controllerVersion = '2026-12-25-live-window-end-v1';
       console.log('Controller version', controllerVersion, 'Zoom SDK', window.ZOOM_SDK_VERSION);
       const sdkHealthApi = window.ZoomHubSdkHealth;
       const sdkHealth = sdkHealthApi.createTracker();
@@ -330,8 +330,26 @@
         }
       }
 
+      // The end of this hub's window as the backend holds it now.
+      //
+      // This page is loaded with the end the hub had that minute, and a hub's
+      // window grows as later classes are moved into it. bot.js has followed
+      // the growth since October 2026; this page did not. On 2026-12-25 lane 3
+      // was loaded at 12:05 PM with a 2:15 PM end, a 2:00-3:00 class was moved
+      // in at 1:15 PM (pushing the end to 3:15 PM), and at 2:15 PM the page
+      // left on its own stale end: the meeting was ended fifteen minutes into
+      // that class and the teacher was put out.
+      function adoptLiveWindowEnd(assignments) {
+        const liveEnd = assignments && assignments.windowEnd;
+        if (typeof liveEnd !== 'string' || !liveEnd) return;
+        if (!Number.isFinite(new Date(liveEnd).getTime())) return;
+        config.windowEnd = liveEnd;
+      }
+
       async function getAssignments() {
-        return botFetch(`/zoomHubBotAssignments?hubDocId=${encodeURIComponent(config.hubDocId)}`);
+        const assignments = await botFetch(`/zoomHubBotAssignments?hubDocId=${encodeURIComponent(config.hubDocId)}`);
+        adoptLiveWindowEnd(assignments);
+        return assignments;
       }
 
       function normalizeBreakoutPayload(payload) {
@@ -1124,6 +1142,23 @@
         return Number.isFinite(end) && Date.now() > end;
       }
 
+      // Leaving ends the meeting for everyone in it, so the end is confirmed
+      // with the backend the moment before, not taken from what this page last
+      // heard. If the backend cannot be asked, the page stays: bot.js closes
+      // the session once the hub's real window is over and the watchdog ends
+      // the meeting then, so staying costs a minute or two and leaving wrongly
+      // costs a class.
+      async function windowHasReallyEnded() {
+        if (!shouldLeave()) return false;
+        try {
+          await getAssignments();
+        } catch (error) {
+          console.warn('Could not confirm the window end; staying in the meeting', serializeError(error));
+          return false;
+        }
+        return shouldLeave();
+      }
+
       async function leaveMeeting() {
         if (leaving) return;
         leaving = true;
@@ -1136,7 +1171,7 @@
       async function routingLoop() {
         let lastHeartbeat = 0;
         while (!leaving && !connectionDead) {
-          if (shouldLeave()) {
+          if (await windowHasReallyEnded()) {
             await leaveMeeting();
             return;
           }

@@ -23,6 +23,7 @@ import {
   GuardrailError,
   HEARTBEAT_STALE_MS,
   assertActionAllowed,
+  hubFinishedWith,
   isHubInWindow,
   isHubUnhealthy,
   occupantsInHub,
@@ -65,15 +66,22 @@ async function gatherEvidence(db, now) {
     const data = doc.data() || {};
     if (!isHubInWindow(data, now)) continue;
     hubsById[doc.id] = data;
+  }
+  // Health needs the whole lane: a hub its bot has left for another hub is
+  // finished with, not broken, and one document cannot show that.
+  for (const [hubDocId, data] of Object.entries(hubsById)) {
+    const finishedWith = hubFinishedWith(hubDocId, hubsById, now);
     const silent = silenceMs(data, now);
     hubSummaries.push({
-      hubDocId: doc.id,
+      hubDocId,
       lane: data.lane ?? null,
       status: data.status || data.bot_status || null,
       secondsSinceHeartbeat: silent === null ? null : Math.round(silent / 1000),
       // Decided here, not by the model. It reads this field and does not get to
       // form its own opinion from the seconds above.
-      healthy: !isHubUnhealthy(data, now),
+      healthy: !isHubUnhealthy(data, now, { finishedWith }),
+      // The lane's bot has moved on to another hub; this one is closed.
+      finishedWith,
       occupants: occupantsInHub(data),
       roomCount: data.room_count ?? null,
       botUnavailable: data.bot_unavailable === true,

@@ -1325,6 +1325,154 @@ describe('Zoom handler', () => {
     expect(error.details.retryAfterSeconds).toBeNull();
   });
 
+  // 2026-12-25: a teacher was put out of her hub when it closed, pressed Join 29
+  // seconds later, and was handed the same meeting. Its last heartbeat was
+  // seconds old, so it did not read as abandoned. An ended Zoom meeting starts
+  // again for whoever opens it, and that one then held the lane's host account.
+  test('a hub the bot has just left is never handed out, however fresh its heartbeat', async () => {
+    await setUpUnrescuableStaleHub({
+      status: 'left',
+      bot_status: 'left',
+      heartbeat_at: makeTimestamp(new Date(Date.now() - 29 * 1000)),
+      ended_at: makeTimestamp(new Date(Date.now() - 29 * 1000)),
+    });
+
+    const error = await zoomHandlers.getZoomJoinInfo({
+      auth: { uid: 'teacher_stuck' },
+      data: { shiftId: 'stuck_shift' },
+    }).then(() => null, (err) => err);
+
+    expect(error).toBeTruthy();
+    expect(error.code).toBe('unavailable');
+    expect(error.details).toEqual(expect.objectContaining({
+      reason: 'classroom_reconnecting',
+    }));
+    // A few seconds between two hubs is not an incident.
+    const alertIds = [...stores.system_alerts.keys()];
+    expect(alertIds.filter((id) => id.endsWith('_stale_on_join'))).toEqual([]);
+  });
+
+  test('a hub with rooms open and a fresh heartbeat is still handed out', async () => {
+    await setUpUnrescuableStaleHub({
+      heartbeat_at: makeTimestamp(new Date(Date.now() - 29 * 1000)),
+    });
+
+    const result = await zoomHandlers.getZoomJoinInfo({
+      auth: { uid: 'teacher_stuck' },
+      data: { shiftId: 'stuck_shift' },
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.meetingNumber).toBe('stuck_meeting');
+  });
+
+  // The second route to the 2026-12-25 failure. A class moved into a hub's
+  // spare room can run later than every class of the hub's own segment, and
+  // the hub's window is pushed out for it. Provisioning then worked the window
+  // out again from the segment's own classes on the next join and wrote it
+  // over the top, taking the extra time back.
+  const hubWithMovedInClass = async ({ movedInEndsInMinutes, inSpareRoom = true }) => {
+    const { now } = await setUpUnrescuableStaleHub({
+      heartbeat_at: makeTimestamp(new Date(Date.now() - 20 * 1000)),
+    });
+    const movedInEnd = new Date(now + movedInEndsInMinutes * 60 * 1000);
+    stores.teaching_shifts.set('moved_in_shift', {
+      teacher_id: 'teacher_moved',
+      teacher_name: 'Moved Teacher',
+      student_ids: ['student_moved'],
+      student_names: ['Moved Student'],
+      shift_start: makeTimestamp(new Date(movedInEnd.getTime() - 60 * 60 * 1000)),
+      shift_end: makeTimestamp(movedInEnd),
+      video_provider: 'zoom',
+      category: 'teaching',
+      // Belongs to another lane's segment; it was handed to this hub.
+      zoom_hub_lane_index: 1,
+    });
+    const hubDocId = [...stores.hub_meetings.keys()][0];
+    const promisedEnd = new Date(Math.max(
+      movedInEnd.getTime() + 15 * 60 * 1000,
+      now + 70 * 60 * 1000,
+    ));
+    Object.assign(stores.hub_meetings.get(hubDocId), {
+      window_end: makeTimestamp(promisedEnd),
+      rooms: inSpareRoom
+        ? [
+          { shiftId: 'stuck_shift', name: 'Room 1' },
+          { shiftId: 'moved_in_shift', name: 'Spare 1', spare: true },
+          { shiftId: '__spare_2', name: 'Spare 2', spare: true },
+        ]
+        : [
+          { shiftId: 'stuck_shift', name: 'Room 1' },
+          { shiftId: 'moved_in_shift', name: 'Room 2' },
+          { shiftId: '__spare_1', name: 'Spare 1', spare: true },
+        ],
+      spares: inSpareRoom ? { 'Spare 1': 'moved_in_shift', 'Spare 2': null } : { 'Spare 1': null },
+    });
+    return { now, hubDocId, movedInEnd, promisedEnd };
+  };
+
+  test('a join by one of the hub\'s own classes does not take back a moved-in class\'s time', async () => {
+    const { hubDocId, movedInEnd } = await hubWithMovedInClass({ movedInEndsInMinutes: 180 });
+
+    await zoomHandlers.getZoomJoinInfo({
+      auth: { uid: 'teacher_stuck' },
+      data: { shiftId: 'stuck_shift' },
+    });
+
+    // The hub's own class ends in 55 minutes; the moved-in one in three hours.
+    const windowEnd = stores.hub_meetings.get(hubDocId).window_end.toDate().getTime();
+    expect(windowEnd).toBe(movedInEnd.getTime() + 15 * 60 * 1000);
+  });
+
+  test('a moved-in class in an ordinary room keeps its time too', async () => {
+    // A class split off this hub's segment keeps the ordinary room it was
+    // given here and is moved back in without taking a spare.
+    const { hubDocId, movedInEnd } = await hubWithMovedInClass({
+      movedInEndsInMinutes: 180,
+      inSpareRoom: false,
+    });
+
+    await zoomHandlers.getZoomJoinInfo({
+      auth: { uid: 'teacher_stuck' },
+      data: { shiftId: 'stuck_shift' },
+    });
+
+    const windowEnd = stores.hub_meetings.get(hubDocId).window_end.toDate().getTime();
+    expect(windowEnd).toBe(movedInEnd.getTime() + 15 * 60 * 1000);
+  });
+
+  test('a moved-in class rescheduled to next week cannot stretch the hub', async () => {
+    const { hubDocId, promisedEnd } = await hubWithMovedInClass({ movedInEndsInMinutes: 180 });
+    // Rescheduled in place; it is still listed against its spare room.
+    const nextWeek = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    Object.assign(stores.teaching_shifts.get('moved_in_shift'), {
+      shift_start: makeTimestamp(new Date(nextWeek.getTime() - 60 * 60 * 1000)),
+      shift_end: makeTimestamp(nextWeek),
+    });
+
+    await zoomHandlers.getZoomJoinInfo({
+      auth: { uid: 'teacher_stuck' },
+      data: { shiftId: 'stuck_shift' },
+    });
+
+    // Never past what the hub already promised.
+    const windowEnd = stores.hub_meetings.get(hubDocId).window_end.toDate().getTime();
+    expect(windowEnd).toBe(promisedEnd.getTime());
+  });
+
+  test('a moved-in class that has finished holds the hub open no longer', async () => {
+    const { now, hubDocId } = await hubWithMovedInClass({ movedInEndsInMinutes: -90 });
+
+    await zoomHandlers.getZoomJoinInfo({
+      auth: { uid: 'teacher_stuck' },
+      data: { shiftId: 'stuck_shift' },
+    });
+
+    // Back to the hub's own last class (55 minutes from now) plus the grace.
+    const windowEnd = stores.hub_meetings.get(hubDocId).window_end.toDate().getTime();
+    expect(Math.abs(windowEnd - (now + 70 * 60 * 1000))).toBeLessThan(5000);
+  });
+
   test('adopts a live same-lane hub when a split hub never got a bot (2026-08-21 lane 2)', async () => {
     // Reproduces tonight: Fatumata's 20:00 class was re-pointed to a new
     // ..._3_2000_2 meeting that never started, while bot 2 stayed in
@@ -3901,6 +4049,379 @@ describe('Zoom handler', () => {
     const hub = stores.hub_meetings.get('dead_hub');
     expect(hub.bot_unavailable).toBe(true);
     expect(mockZoomClient.endMeeting).toHaveBeenCalledWith('dead_meeting');
+  });
+
+  // --- 2026-12-25: a lane locked out of its next meeting -------------------
+  //
+  // Lane 3's page left its hub at the window end it was loaded with, although a
+  // class moved in later had pushed the real end out by an hour. The backend
+  // ended the meeting; the teacher pressed Join 29 seconds later and was handed
+  // the same meeting, which restarts for whoever opens it. Zoom then refused
+  // the bot its next meeting 24 times in 12 minutes, and the only page sent
+  // was "bot did not come back" about the hub the lane had closed itself.
+
+  const lockedOutLane = (now, {
+    closedHub = {},
+    refusedHub = {},
+  } = {}) => {
+    stores.hub_meetings.set('closed_hub', {
+      lane: 3,
+      hostAccount: 'lane-three@example.com',
+      blockIndex: 1,
+      status: 'left',
+      bot_status: 'left',
+      meetingNumber: 'closed_meeting',
+      window_start: makeTimestamp(new Date(now - 4 * 60 * 60 * 1000)),
+      window_end: makeTimestamp(new Date(now + 55 * 60 * 1000)),
+      heartbeat_at: makeTimestamp(new Date(now - 5 * 60 * 1000)),
+      ended_at: makeTimestamp(new Date(now - 5 * 60 * 1000)),
+      stats: { inRoomOccupants: 0 },
+      ...closedHub,
+    });
+    stores.hub_meetings.set('refused_hub', {
+      lane: 3,
+      hostAccount: 'lane-three@example.com',
+      blockIndex: 2,
+      status: 'error',
+      bot_status: 'error',
+      meetingNumber: 'next_meeting',
+      window_start: makeTimestamp(new Date(now - 30 * 60 * 1000)),
+      window_end: makeTimestamp(new Date(now + 6 * 60 * 60 * 1000)),
+      heartbeat_at: makeTimestamp(new Date(now - 10 * 1000)),
+      bot_join_refused_since: makeTimestamp(new Date(now - 2 * 60 * 1000)),
+      bot_join_refused_at: makeTimestamp(new Date(now - 10 * 1000)),
+      bot_join_refusal: { code: 3000, message: 'Already has other meetings in progress.' },
+      ...refusedHub,
+    });
+  };
+
+  test('a closed meeting that is running again is ended so the lane gets its next one', async () => {
+    const now = Date.now();
+    mockZoomClient.endMeeting.mockClear();
+    mockZoomClient.getMeeting.mockImplementation(async (id) => ({
+      id,
+      status: id === 'closed_meeting' ? 'started' : 'waiting',
+    }));
+    lockedOutLane(now);
+
+    await zoomHandlers.watchZoomHubBots();
+
+    expect(mockZoomClient.endMeeting).toHaveBeenCalledTimes(1);
+    expect(mockZoomClient.endMeeting).toHaveBeenCalledWith('closed_meeting');
+    expect(stores.hub_meetings.get('closed_hub')).toEqual(expect.objectContaining({
+      ended_meeting_number: 'closed_meeting',
+      host_released_for: 'refused_hub',
+    }));
+    // Recorded for the responder, and nobody is woken for something already fixed.
+    expect(stores.system_alerts.get('refused_hub_host_account_released')).toEqual(
+      expect.objectContaining({ reason: 'host_account_released', notification_suppressed: true }),
+    );
+    expect(mockSendMail).not.toHaveBeenCalled();
+    expect(mockSendEachForMulticast).not.toHaveBeenCalled();
+  });
+
+  test('a refusal shorter than a normal handover ends nothing', async () => {
+    const now = Date.now();
+    mockZoomClient.endMeeting.mockClear();
+    mockZoomClient.getMeeting.mockResolvedValue({ id: 'closed_meeting', status: 'started' });
+    lockedOutLane(now, {
+      refusedHub: { bot_join_refused_since: makeTimestamp(new Date(now - 40 * 1000)) },
+    });
+
+    await zoomHandlers.watchZoomHubBots();
+
+    expect(mockZoomClient.endMeeting).not.toHaveBeenCalled();
+  });
+
+  test('a bot that stopped being refused 100 seconds ago is not a locked-out lane', async () => {
+    const now = Date.now();
+    mockZoomClient.endMeeting.mockClear();
+    mockZoomClient.getMeeting.mockResolvedValue({ id: 'closed_meeting', status: 'started' });
+    // A refused bot reports at least every 35 seconds or so. One that has been
+    // quiet for 100 has stopped trying this hub: it was sent somewhere else.
+    lockedOutLane(now, {
+      refusedHub: {
+        bot_join_refused_since: makeTimestamp(new Date(now - 20 * 60 * 1000)),
+        bot_join_refused_at: makeTimestamp(new Date(now - 100 * 1000)),
+      },
+    });
+
+    await zoomHandlers.watchZoomHubBots();
+
+    expect(mockZoomClient.endMeeting).not.toHaveBeenCalled();
+    expect(stores.system_alerts.get('refused_hub_bot_cannot_join')).toBeUndefined();
+  });
+
+  test('the hub the lane\'s bot is hosting is never ended to free the account', async () => {
+    const now = Date.now();
+    mockZoomClient.endMeeting.mockClear();
+    mockZoomClient.getMeeting.mockResolvedValue({ status: 'started' });
+    lockedOutLane(now, {
+      // The directive flipped back: the bot is in this hub with a class inside.
+      closedHub: {
+        status: 'roomsOpen',
+        bot_status: 'roomsOpen',
+        heartbeat_at: makeTimestamp(new Date(now - 5 * 1000)),
+        ended_at: makeTimestamp(new Date(now - 3 * 60 * 60 * 1000)),
+        stats: { inRoomOccupants: 2, liveRoomCount: 4 },
+      },
+    });
+
+    await zoomHandlers.watchZoomHubBots();
+
+    expect(mockZoomClient.endMeeting).not.toHaveBeenCalled();
+  });
+
+  test('a hub whose bot only went quiet is not ended for another hub\'s sake', async () => {
+    const now = Date.now();
+    mockZoomClient.endMeeting.mockClear();
+    mockZoomClient.getMeeting.mockResolvedValue({ status: 'started' });
+    lockedOutLane(now, {
+      // Its page died three minutes ago and a class may still be inside its
+      // rooms, within its time. The dead-bot recovery owns it. `ended_at` is
+      // from an earlier life of this hub doc: it was closed at the end of its
+      // first window, then a later class joined its segment and the same doc
+      // and meeting number came back into use. Nothing clears that field, so
+      // it says nothing about whether the hub is closed now.
+      closedHub: {
+        status: 'roomsOpen',
+        bot_status: 'roomsOpen',
+        heartbeat_at: makeTimestamp(new Date(now - 3 * 60 * 1000)),
+        ended_at: makeTimestamp(new Date(now - 3 * 60 * 60 * 1000)),
+        ended_meeting_number: 'closed_meeting',
+        stats: { inRoomOccupants: 2 },
+      },
+    });
+
+    await zoomHandlers.watchZoomHubBots();
+
+    expect(mockZoomClient.endMeeting).not.toHaveBeenCalled();
+  });
+
+  test('a hub the bot is sent back into while Zoom is being asked is not ended', async () => {
+    const now = Date.now();
+    mockZoomClient.endMeeting.mockClear();
+    // Between the watchdog's scan and its answer from Zoom, the lane's bot was
+    // directed back to the closed hub and joined it: that is why Zoom reports
+    // the meeting as started.
+    mockZoomClient.getMeeting.mockImplementation(async () => {
+      Object.assign(stores.hub_meetings.get('closed_hub'), {
+        status: 'joined',
+        bot_status: 'joined',
+        heartbeat_at: makeTimestamp(new Date()),
+      });
+      return { status: 'started' };
+    });
+    lockedOutLane(now);
+
+    await zoomHandlers.watchZoomHubBots();
+
+    expect(mockZoomClient.endMeeting).not.toHaveBeenCalled();
+  });
+
+  test('nothing is ended once the refused bot has got in', async () => {
+    const now = Date.now();
+    mockZoomClient.endMeeting.mockClear();
+    mockZoomClient.getMeeting.mockImplementation(async () => {
+      Object.assign(stores.hub_meetings.get('refused_hub'), {
+        status: 'joined',
+        bot_status: 'joined',
+        bot_join_refused_since: null,
+        bot_join_refused_at: null,
+        bot_join_refusal: null,
+      });
+      return { status: 'started' };
+    });
+    lockedOutLane(now);
+
+    await zoomHandlers.watchZoomHubBots();
+
+    expect(mockZoomClient.endMeeting).not.toHaveBeenCalled();
+  });
+
+  test('six minutes of refusals page a person even when something was ended each time', async () => {
+    const now = Date.now();
+    mockZoomClient.endMeeting.mockClear();
+    mockZoomClient.getMeeting.mockImplementation(async (id) => ({
+      status: id === 'closed_meeting' ? 'started' : 'waiting',
+    }));
+    stores.users.set('admin_1', {
+      role: 'admin',
+      email: 'admin@example.com',
+      fcmToken: 'admin_token',
+      zoom_oncall: true,
+    });
+    lockedOutLane(now, {
+      refusedHub: { bot_join_refused_since: makeTimestamp(new Date(now - 7 * 60 * 1000)) },
+    });
+
+    await zoomHandlers.watchZoomHubBots();
+
+    // Ending it has not been enough for seven minutes: a person needs to know.
+    expect(mockZoomClient.endMeeting).toHaveBeenCalledWith('closed_meeting');
+    expect(stores.system_alerts.get('refused_hub_bot_cannot_join')).toEqual(
+      expect.objectContaining({ reason: 'bot_cannot_join' }),
+    );
+    expect(mockSendEachForMulticast).toHaveBeenCalled();
+  });
+
+  test('a closed meeting Zoom does not report as running is left alone', async () => {
+    const now = Date.now();
+    mockZoomClient.endMeeting.mockClear();
+    mockZoomClient.getMeeting.mockResolvedValue({ status: 'waiting' });
+    lockedOutLane(now);
+
+    await zoomHandlers.watchZoomHubBots();
+
+    expect(mockZoomClient.endMeeting).not.toHaveBeenCalled();
+  });
+
+  test('a meeting Zoom cannot be asked about is not ended on a guess', async () => {
+    const now = Date.now();
+    mockZoomClient.endMeeting.mockClear();
+    mockZoomClient.getMeeting.mockRejectedValue(new Error('connect ETIMEDOUT api.zoom.us'));
+    lockedOutLane(now);
+
+    await zoomHandlers.watchZoomHubBots();
+
+    expect(mockZoomClient.endMeeting).not.toHaveBeenCalled();
+  });
+
+  test('a bot kept out for six minutes with nothing of ours in the way pages a person', async () => {
+    const now = Date.now();
+    mockZoomClient.endMeeting.mockClear();
+    mockZoomClient.getMeeting.mockResolvedValue({ status: 'waiting' });
+    stores.users.set('admin_1', {
+      role: 'admin',
+      email: 'admin@example.com',
+      fcmToken: 'admin_token',
+      zoom_oncall: true,
+    });
+    lockedOutLane(now, {
+      refusedHub: { bot_join_refused_since: makeTimestamp(new Date(now - 7 * 60 * 1000)) },
+    });
+
+    await zoomHandlers.watchZoomHubBots();
+
+    expect(mockZoomClient.endMeeting).not.toHaveBeenCalled();
+    const alert = stores.system_alerts.get('refused_hub_bot_cannot_join');
+    expect(alert).toEqual(expect.objectContaining({
+      reason: 'bot_cannot_join',
+      title: 'Zoom is refusing the hub bot',
+    }));
+    expect(alert.body).toContain('Already has other meetings in progress.');
+    expect(alert.notification_suppressed).toBeUndefined();
+    expect(mockSendEachForMulticast).toHaveBeenCalled();
+  });
+
+  test('the "refusing the hub bot" alert closes once the bot gets in', async () => {
+    const now = Date.now();
+    stores.hub_meetings.set('refused_hub', {
+      lane: 3,
+      status: 'roomsOpen',
+      bot_status: 'roomsOpen',
+      meetingNumber: 'next_meeting',
+      window_start: makeTimestamp(new Date(now - 30 * 60 * 1000)),
+      window_end: makeTimestamp(new Date(now + 6 * 60 * 60 * 1000)),
+      heartbeat_at: makeTimestamp(new Date(now - 10 * 1000)),
+      bot_join_refused_since: null,
+      bot_join_refused_at: null,
+      bot_join_refusal: null,
+      stats: { liveRoomCount: 2, targetMemberCount: 1, inRoomOccupants: 1 },
+    });
+    stores.system_alerts.set('refused_hub_bot_cannot_join', {
+      type: 'zoom_hub',
+      status: 'open',
+      resolved: false,
+      severity: 'critical',
+      reason: 'bot_cannot_join',
+      created_at: makeTimestamp(new Date(now - 10 * 60 * 1000)),
+      data: { hubDocId: 'refused_hub', lane: 3 },
+    });
+
+    await zoomHandlers.watchZoomHubBots();
+
+    expect(stores.system_alerts.get('refused_hub_bot_cannot_join')).toEqual(
+      expect.objectContaining({ resolved: true, status: 'resolved', auto_resolved: true }),
+    );
+  });
+
+  test('a hub the bot left for another hub on its lane is not chased or paged about', async () => {
+    const now = Date.now();
+    mockZoomClient.endMeeting.mockClear();
+    mockZoomClient.getMeeting.mockResolvedValue({ status: 'waiting' });
+    stores.users.set('admin_1', {
+      role: 'admin',
+      email: 'admin@example.com',
+      fcmToken: 'admin_token',
+      zoom_oncall: true,
+    });
+    lockedOutLane(now, {
+      closedHub: {
+        // What the watchdog had already written before it knew better.
+        bot_unavailable: true,
+        bot_stale_since: makeTimestamp(new Date(now - 10 * 60 * 1000)),
+        heartbeat_at: makeTimestamp(new Date(now - 12 * 60 * 1000)),
+      },
+      refusedHub: {
+        status: 'roomsOpen',
+        bot_status: 'roomsOpen',
+        bot_join_refused_since: null,
+        bot_join_refused_at: null,
+        bot_join_refusal: null,
+        stats: { liveRoomCount: 3, targetMemberCount: 2, inRoomOccupants: 2 },
+      },
+    });
+
+    await zoomHandlers.watchZoomHubBots();
+
+    const closed = stores.hub_meetings.get('closed_hub');
+    expect(closed.force_rejoin_at).toBeUndefined();
+    expect(closed.bot_unavailable).toBe(false);
+    expect(closed.bot_stale_since).toBeNull();
+    expect(stores.system_alerts.get('closed_hub_bot_unavailable_after_recovery')).toBeUndefined();
+    expect(stores.system_alerts.get('closed_hub_rooms_not_open')).toBeUndefined();
+    expect(mockZoomClient.endMeeting).not.toHaveBeenCalled();
+    expect(mockSendMail).not.toHaveBeenCalled();
+    expect(mockSendEachForMulticast).not.toHaveBeenCalled();
+  });
+
+  test('a hub the bot left is still recovered while the bot is only trying to get in elsewhere', async () => {
+    const now = Date.now();
+    mockZoomClient.endMeeting.mockClear();
+    mockZoomClient.getMeeting.mockResolvedValue({ status: 'waiting' });
+    // The lane's bot is stuck at the door of its next hub, so nobody on this
+    // lane has a classroom. The hub it left still has classes due, and the
+    // usual recovery (and, in time, the spill to another lane) must still run.
+    lockedOutLane(now, {
+      closedHub: { heartbeat_at: makeTimestamp(new Date(now - 5 * 60 * 1000)) },
+      refusedHub: { bot_join_refused_since: makeTimestamp(new Date(now - 30 * 1000)) },
+    });
+
+    await zoomHandlers.watchZoomHubBots();
+
+    expect(stores.hub_meetings.get('closed_hub').bot_stale_since).toBeTruthy();
+    expect(stores.hub_meetings.get('closed_hub').force_rejoin_at).toBeTruthy();
+  });
+
+  test('a hub the bot left with no other hub on its lane is still recovered', async () => {
+    const now = Date.now();
+    mockZoomClient.endMeeting.mockClear();
+    stores.hub_meetings.set('only_hub', {
+      lane: 3,
+      status: 'left',
+      bot_status: 'left',
+      meetingNumber: 'only_meeting',
+      window_start: makeTimestamp(new Date(now - 60 * 60 * 1000)),
+      window_end: makeTimestamp(new Date(now + 55 * 60 * 1000)),
+      heartbeat_at: makeTimestamp(new Date(now - 5 * 60 * 1000)),
+      stats: { inRoomOccupants: 0 },
+    });
+
+    await zoomHandlers.watchZoomHubBots();
+
+    // Classes are still due here and no bot is anywhere on the lane.
+    expect(stores.hub_meetings.get('only_hub').force_rejoin_at).toBeTruthy();
   });
 
   test('bot watcher never ends a silent hub that still has people inside rooms', async () => {
