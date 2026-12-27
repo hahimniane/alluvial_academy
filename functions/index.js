@@ -336,6 +336,11 @@ exports.endDirectCall = directCallHandlers.endDirectCall;
 // Enrollment management functions
 exports.onEnrollmentCreated = enrollmentHandlers.onEnrollmentCreated;
 exports.onAnnouncementCreated = announcementHandlers.onAnnouncementCreated;
+// Reactions and replies on announcements, for the people they are addressed to.
+exports.announcementFeedback = onCall(
+  { cors: true, invoker: 'public' },
+  (request) => require('./handlers/announcement_feedback').announcementFeedback(request)
+);
 // Callable version - note: may have IAM issues on some projects
 exports.publishEnrollmentToJobBoard = onCall(
   { cors: true },

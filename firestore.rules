@@ -1225,6 +1225,22 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
+    // Reactions and replies on an announcement. Written only by the
+    // announcementFeedback callable, which checks the audience and keeps the
+    // totals on the announcement. Admins read who reacted and what was
+    // written; everyone else sees only the totals.
+    match /announcements/{announcementId}/reactions/{userId} {
+      allow read: if isAdmin();
+    }
+    match /announcements/{announcementId}/replies/{replyId} {
+      allow read: if isAdmin();
+    }
+
+    // A user's own reaction and replies, kept by the same callable.
+    match /users/{userId}/announcement_feedback/{announcementId} {
+      allow read: if isOwner(userId);
+    }
+
     // Which announcements a user has seen (the pinned pop-up shows once).
     match /users/{userId}/announcement_reads/{announcementId} {
       allow read: if isOwner(userId);
