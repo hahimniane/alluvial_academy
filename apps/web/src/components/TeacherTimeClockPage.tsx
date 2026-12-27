@@ -1,7 +1,7 @@
 "use client";
 
 import { onAuthStateChanged, type User } from "firebase/auth";
-import { collection, doc, getDocs, limit, query, runTransaction, serverTimestamp, Timestamp, updateDoc, where } from "firebase/firestore";
+import { collection, doc, getDocs, limit, orderBy, query, runTransaction, serverTimestamp, Timestamp, updateDoc, where } from "firebase/firestore";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CalendarDays, Clock3, Download, Eye, LogIn, LogOut, MapPin, Menu, Pencil, Send, Shuffle, TimerReset, X } from "lucide-react";
 import { auth, db } from "@/lib/firebase";
@@ -9,6 +9,20 @@ import { fetchTeacherShiftDocs } from "@/lib/teacherShiftQueries";
 import { getCurrentUserRecord, isCurrentUserTeacher } from "@/lib/userRoles";
 import { TeacherAccessPrompt, TeacherShell, openTeacherMobileMenu } from "@/components/TeacherDashboardHome";
 import { tr, dateLocale} from "@/lib/i18n";
+import {
+  clockSectionOf,
+  clockShiftFor,
+  formatClockedHours,
+  initialSection,
+  runningShift,
+  sectionHours,
+  sectionLabel,
+  sectionSignal,
+  sectionsOf,
+  type ClockedEntry,
+  type ClockSection,
+  type SectionSignal,
+} from "@/lib/clockSections";
 
 type AccessState = "checking" | "signedOut" | "allowed" | "denied";
 type UserRecord = Record<string, unknown>;
@@ -39,6 +53,8 @@ type TimesheetEntry = {
   paymentAmount: number;
   clockInTimestamp: Date | null;
   clockOutTimestamp: Date | null;
+  /** Teaching or leadership: each has its own list and its own hours. */
+  section: ClockSection;
 };
 
 type TeacherShift = {
@@ -60,6 +76,8 @@ type TeacherShift = {
 const timeFilters: TimeFilter[] = ["All Time", "This Month", "This Week"];
 const mobileTimeFilters = ["Today", "This Week", "This Month", "All Time"] as const;
 const statusFilters: StatusFilter[] = ["All", "Draft", "Pending", "Approved", "Rejected"];
+/** The newest entries the page reads: several months for the busiest teacher. */
+const TIMESHEET_PAGE = 300;
 
 export function TeacherTimeClockPage() {
   const [access, setAccess] = useState<AccessState>("checking");
@@ -73,6 +91,7 @@ export function TeacherTimeClockPage() {
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
   const [clockBusy, setClockBusy] = useState(false);
+  const [pickedSection, setPickedSection] = useState<ClockSection | null>(null);
   const [submittingDrafts, setSubmittingDrafts] = useState(false);
   const [submittingEntryId, setSubmittingEntryId] = useState("");
   const [viewingEntry, setViewingEntry] = useState<TimesheetEntry | null>(null);
@@ -121,10 +140,30 @@ export function TeacherTimeClockPage() {
     });
   }, []);
 
-  const visibleEntries = useMemo(() => filterEntries(entries, timeFilter), [entries, timeFilter]);
-  const visibleMobileEntries = useMemo(() => filterByStatus(filterEntries(entries, mobileTimeFilter), statusFilter), [entries, mobileTimeFilter, statusFilter]);
-  const draftEntries = useMemo(() => entries.filter((entry) => entry.status.toLowerCase() === "draft"), [entries]);
-  const activeShift = useMemo(() => findTimeClockShift(shifts), [shifts]);
+  // Teaching and leadership each have their own clock, hours and timesheet list.
+  const clockShifts = useMemo(() => shifts.map((shift) => ({ ...shift, clockedIn: isClockedIn(shift) })), [shifts]);
+  const sections = useMemo(() => sectionsOf(clockShifts, entries), [clockShifts, entries]);
+  const section = useMemo(
+    () => (pickedSection && sections.includes(pickedSection) ? pickedSection : initialSection(clockShifts, sections, new Date())),
+    [pickedSection, sections, clockShifts],
+  );
+  const sectionEntries = useMemo(() => entries.filter((entry) => entry.section === section), [entries, section]);
+  const hours = useMemo(() => sectionHours(entries.map(clockedEntryOf), section, new Date()), [entries, section]);
+  const signals = useMemo(() => {
+    const now = new Date();
+    const found: Partial<Record<ClockSection, SectionSignal>> = {};
+    sections.forEach((item) => { found[item] = sectionSignal(clockShifts, item, now); });
+    return found;
+  }, [sections, clockShifts]);
+  const visibleEntries = useMemo(() => filterEntries(sectionEntries, timeFilter), [sectionEntries, timeFilter]);
+  const visibleMobileEntries = useMemo(() => filterByStatus(filterEntries(sectionEntries, mobileTimeFilter), statusFilter), [sectionEntries, mobileTimeFilter, statusFilter]);
+  const draftEntries = useMemo(() => sectionEntries.filter((entry) => entry.status.toLowerCase() === "draft"), [sectionEntries]);
+  const activeShift = useMemo(() => clockShiftFor(clockShifts, section, new Date()), [clockShifts, section]);
+  // One session runs at a time: the other section waits until it is clocked out.
+  const runningElsewhere = useMemo(() => {
+    const running = runningShift(clockShifts);
+    return running && running.id !== activeShift?.id ? running : null;
+  }, [clockShifts, activeShift]);
 
   const showNotice = (message: string) => {
     setNotice(message);
@@ -143,6 +182,10 @@ export function TeacherTimeClockPage() {
 
   const handleClockAction = async () => {
     if (!currentUser || !activeShift || clockBusy) return;
+    if (runningElsewhere) {
+      showNotice(tr('Clock out of "{name}" first.', { name: runningElsewhere.title }));
+      return;
+    }
     setClockBusy(true);
     try {
       const action = clockAction(activeShift);
@@ -231,7 +274,8 @@ export function TeacherTimeClockPage() {
     setSubmittingDrafts(true);
     try {
       await submitDraftEntries(draftEntries);
-      setEntries((current) => current.map((entry) => entry.status.toLowerCase() === "draft" ? { ...entry, status: "pending" } : entry));
+      const submitted = new Set(draftEntries.map((entry) => entry.id));
+      setEntries((current) => current.map((entry) => submitted.has(entry.id) ? { ...entry, status: "pending" } : entry));
       showNotice(`Submitted ${draftEntries.length} entr${draftEntries.length === 1 ? "y" : "ies"} for review`);
     } catch (error) {
       showNotice(writeFailureMessage(error, "Could not submit draft timesheets."));
@@ -248,7 +292,16 @@ export function TeacherTimeClockPage() {
         <MobileTeacherTopBar summary={summary} />
         <section className="pb-20 lg:pt-[52px]">
           {notice ? <NoticeBanner message={notice} /> : null}
-          <ClockStatusPanel shift={activeShift} busy={clockBusy} onClockAction={handleClockAction} />
+          {sections.length > 1 ? <SectionSwitch sections={sections} selected={section} signals={signals} onSelect={setPickedSection} /> : null}
+          <SectionHoursBar section={section} weekMs={hours.weekMs} monthMs={hours.monthMs} loading={loading} />
+          <ClockStatusPanel
+            section={section}
+            shift={activeShift}
+            busy={clockBusy}
+            blockedBy={runningElsewhere?.title ?? ""}
+            loading={loading}
+            onClockAction={handleClockAction}
+          />
           <div className="hidden min-h-[calc(100vh-150px)] rounded-lg bg-white shadow-[0_2px_4px_rgba(0,0,0,0.10)] lg:flex lg:flex-col">
             <TimesheetToolbar
               timeFilter={timeFilter}
@@ -326,8 +379,95 @@ function NoticeBanner({ message }: { message: string }) {
   );
 }
 
-function ClockStatusPanel({ shift, busy, onClockAction }: { shift: TeacherShift | null; busy: boolean; onClockAction: () => void }) {
-  if (!shift) return null;
+function SectionSwitch({
+  sections,
+  selected,
+  signals,
+  onSelect,
+}: {
+  sections: ClockSection[];
+  selected: ClockSection;
+  signals: Partial<Record<ClockSection, SectionSignal>>;
+  onSelect: (section: ClockSection) => void;
+}) {
+  return (
+    <div className="bg-white px-3 pt-3 lg:px-4 lg:pt-4">
+      <div role="tablist" aria-label={tr("Clock sections")} className="inline-flex max-w-full rounded-xl bg-[#EEF2F6] p-1">
+        {sections.map((item) => {
+          const active = item === selected;
+          const signal = signals[item];
+          const signalText = signal === "running" ? tr("In progress") : signal === "ready" ? tr("Clock in now") : "";
+          return (
+            <button
+              key={item}
+              type="button"
+              role="tab"
+              id={`clock-section-${item}`}
+              aria-selected={active}
+              title={signalText || undefined}
+              onClick={() => onSelect(item)}
+              className={`inline-flex h-10 min-w-0 items-center gap-2 rounded-lg px-4 text-sm font-bold transition ${active ? "bg-white text-[#0F172A] shadow-sm" : "text-[#64748B] hover:text-[#0F172A]"}`}
+            >
+              <span className="truncate">{tr(sectionLabel(item))}</span>
+              {signalText ? (
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold text-[#059669]">
+                  <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[#10B981]" />
+                  <span className="sr-only sm:not-sr-only">{signalText}</span>
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function SectionHoursBar({ section, weekMs, monthMs, loading }: { section: ClockSection; weekMs: number; monthMs: number; loading: boolean }) {
+  const title = tr(section === "leadership" ? "Leadership hours" : "Teaching hours");
+  const figures = [
+    { label: "This week", value: weekMs },
+    { label: "This month", value: monthMs },
+  ];
+  return (
+    <div className="bg-white px-3 pt-3 lg:px-4 lg:pt-4">
+      <section id="clock-section-hours" aria-label={title} className="flex flex-wrap items-center gap-x-8 gap-y-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
+        <h2 className="w-full text-[12px] font-bold uppercase tracking-[0.05em] text-[#475569] sm:w-auto">{title}</h2>
+        {figures.map((figure) => (
+          <div key={figure.label} className="min-w-[92px]">
+            <span className="block text-[11px] font-medium text-[#64748B]">{tr(figure.label)}</span>
+            <span className="block text-[18px] font-black leading-6 text-[#0F172A]">{loading ? "–" : formatClockedHours(figure.value)}</span>
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+}
+
+function ClockStatusPanel({
+  section,
+  shift,
+  busy,
+  blockedBy,
+  loading,
+  onClockAction,
+}: {
+  section: ClockSection;
+  shift: TeacherShift | null;
+  busy: boolean;
+  /** The class or duty running in the other section; its clock-out comes first. */
+  blockedBy: string;
+  loading: boolean;
+  onClockAction: () => void;
+}) {
+  if (!shift) {
+    if (loading) return <div className="bg-white pb-3 lg:pb-4" />;
+    return (
+      <div id="clock-section-empty" className="bg-white px-4 pb-3 pt-2 text-[13px] font-medium text-[#64748B] lg:px-5 lg:pb-4">
+        {tr(section === "leadership" ? "No leadership duty to clock into right now." : "No class to clock into right now.")}
+      </div>
+    );
+  }
   const visual = shiftStatusVisual(shift);
   const action = clockAction(shift);
   const actionStyle =
@@ -349,11 +489,14 @@ function ClockStatusPanel({ shift, busy, onClockAction }: { shift: TeacherShift 
                 {action.kind === "clockOut" ? <LogOut size={24} /> : <Clock3 size={24} />}
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-bold uppercase tracking-[0.05em]" style={{ color: visual.accent }}>
-                    {visual.label}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-[0.05em] text-[#475569]">
+                    {tr(section === "leadership" ? "Leadership clock-in" : "Teaching clock-in")}
                   </span>
                   <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: visual.accent }} />
+                  <span className="text-[11px] font-bold uppercase tracking-[0.05em]" style={{ color: visual.accent }}>
+                    {tr(visual.label)}
+                  </span>
                 </div>
                 <div className="truncate text-sm font-semibold text-[#1E293B]">{shift.title}</div>
                 <div className="mt-0.5 text-[12px] font-medium text-[#64748B]">
@@ -364,13 +507,18 @@ function ClockStatusPanel({ shift, busy, onClockAction }: { shift: TeacherShift 
             <button
               type="button"
               onClick={onClockAction}
-              disabled={busy || action.kind === "disabled"}
+              disabled={busy || action.kind === "disabled" || Boolean(blockedBy)}
               className={`inline-flex h-12 items-center justify-center gap-2 rounded-2xl px-5 text-sm font-bold text-white shadow-md transition disabled:cursor-not-allowed disabled:bg-[#CBD5E1] ${actionStyle}`}
             >
               {action.kind === "clockOut" ? <LogOut size={18} /> : <LogIn size={18} />}
               {busy ? tr("Processing...") : tr(action.label)}
             </button>
           </div>
+          {blockedBy ? (
+            <p id="clock-section-blocked" role="status" className="mt-3 text-[12px] font-semibold text-[#B45309]">
+              {tr('Clock out of "{name}" first.', { name: blockedBy })}
+            </p>
+          ) : null}
         </div>
       </div>
     </div>
@@ -916,7 +1064,11 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 async function loadTeacherTimesheets(uid: string) {
-  const snap = await getDocs(query(collection(db, "timesheet_entries"), where("teacher_id", "==", uid), limit(200)));
+  const entriesRef = collection(db, "timesheet_entries");
+  // Newest first. Without an order the page got an arbitrary slice of a long history.
+  const snap = await getDocs(query(entriesRef, where("teacher_id", "==", uid), orderBy("created_at", "desc"), limit(TIMESHEET_PAGE))).catch(() =>
+    getDocs(query(entriesRef, where("teacher_id", "==", uid), limit(TIMESHEET_PAGE))),
+  );
   return snap.docs
     .map((entry) => normalizeTimesheet(entry.id, entry.data() as Record<string, unknown>))
     .sort((a, b) => (b.parsedDate?.getTime() ?? 0) - (a.parsedDate?.getTime() ?? 0));
@@ -952,6 +1104,20 @@ function normalizeTimesheet(id: string, data: Record<string, unknown>): Timeshee
     paymentAmount: numberValue(data.payment_amount ?? data.paymentAmount ?? data.total_pay ?? data.totalPay),
     clockInTimestamp,
     clockOutTimestamp,
+    section: clockSectionOf(data.shift_category ?? data.shiftCategory),
+  };
+}
+
+/** What an entry adds to its section's hours: the total its own row shows. */
+function clockedEntryOf(entry: TimesheetEntry): ClockedEntry {
+  const fromRow = durationMsFromLabel(entry.totalHours);
+  const fromClock = entry.clockInTimestamp && entry.clockOutTimestamp ? entry.clockOutTimestamp.getTime() - entry.clockInTimestamp.getTime() : 0;
+  return {
+    section: entry.section,
+    status: entry.status,
+    clockIn: entry.clockInTimestamp ?? entry.parsedDate,
+    durationMs: fromRow > 0 ? fromRow : Math.max(0, fromClock),
+    running: Boolean(entry.clockInTimestamp && !entry.clockOutTimestamp && !entry.end),
   };
 }
 
@@ -1023,15 +1189,6 @@ function isClockedIn(shift: TeacherShift) {
   return Boolean(shift.clockInTime && !shift.clockOutTime && shift.status === "active");
 }
 
-function findTimeClockShift(shifts: TeacherShift[]) {
-  const clockedIn = shifts.find((shift) => isClockedIn(shift));
-  if (clockedIn) return clockedIn;
-  const now = new Date();
-  return shifts
-    .filter((shift) => shift.start && shift.end && now >= new Date(shift.start.getTime() - 60_000) && now <= shift.end)
-    .sort((a, b) => (a.start?.getTime() ?? 0) - (b.start?.getTime() ?? 0))[0] ?? null;
-}
-
 function shiftStatusVisual(shift: TeacherShift) {
   if (isClockedIn(shift)) {
     return {
@@ -1090,7 +1247,7 @@ async function clockInToShift(user: User, shift: TeacherShift, location: Browser
     hourly_rate: shift.hourlyRate,
     pay_rate_source: payRateSource,
     is_subject_billable: shift.category === "teaching",
-    description: `Teaching session: ${shift.subject || shift.title} - ${shift.title}`,
+    description: clockSectionOf(shift.category) === "leadership" ? `Leadership shift: ${shift.title}` : `Teaching session: ${shift.subject || shift.title} - ${shift.title}`,
     status: "pending",
     source: "shift_clock_in",
     completion_method: "pending",

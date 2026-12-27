@@ -1442,6 +1442,16 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
+    // A teacher's request to pause upcoming classes. Written only by the
+    // requestClassPause / reviewClassPauseRequest callables, which check the
+    // classes themselves; clients read. The admin fallback below leaves this
+    // collection out so an admin session cannot write it directly.
+    match /class_pause_requests/{requestId} {
+      allow read: if isSignedIn() &&
+        (isAdmin() || resource.data.teacher_id == request.auth.uid);
+      allow write: if false;
+    }
+
     // Finance (docs/finance/SPEC.md). Admins read every finance collection;
     // every change goes through the finance callables, which enforce the
     // closed-month lock and keep the audit history. The fallback below leaves
@@ -1481,8 +1491,8 @@ service cloud.firestore {
     // belongs to one admin each (own block above).
     match /{collection}/{document=**} {
       allow read: if isAdmin() && !(collection in ['finance_private', 'known_phones', 'admin_saved_filters']);
-      allow create, update: if isAdmin() && !(collection in ['teaching_shifts', 'shift_trades', 'student_credentials', 'admin_saved_filters', 'rate_limits']) && !isFinanceCollection(collection);
-      allow delete: if isAdmin() && !(collection in ['teaching_shifts', 'teaching_shifts_archive', 'timesheet_entries', 'shift_trades', 'student_credentials', 'admin_saved_filters', 'rate_limits'])
+      allow create, update: if isAdmin() && !(collection in ['teaching_shifts', 'shift_trades', 'student_credentials', 'admin_saved_filters', 'rate_limits', 'class_pause_requests']) && !isFinanceCollection(collection);
+      allow delete: if isAdmin() && !(collection in ['teaching_shifts', 'teaching_shifts_archive', 'timesheet_entries', 'shift_trades', 'student_credentials', 'admin_saved_filters', 'rate_limits', 'class_pause_requests'])
         && !isFinanceCollection(collection);
     }
 

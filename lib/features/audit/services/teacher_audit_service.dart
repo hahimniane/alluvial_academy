@@ -8,6 +8,7 @@ import '../../chat/services/chat_service.dart';
 import '../../../core/audit/audit_assignment_metrics.dart';
 import '../../../core/audit/audit_month.dart';
 import '../../../core/audit/double_booked_classes.dart';
+import '../../../core/audit/teaching_audit_scope.dart';
 import '../../../core/constants/penalty_reasons.dart';
 import '../models/teacher_audit_full.dart';
 import 'audit_message_composer.dart';
@@ -770,7 +771,8 @@ class TeacherAuditService {
         cache.doubleBookedWith[shift.id] = clash;
         continue;
       }
-      cache.scheduled++;
+      // A paused class stays in the list as cancelled but was not due.
+      if (!isPausedClass(dataMap)) cache.scheduled++;
 
       final status = dataMap['status'] ?? 'scheduled';
       // Count both fully completed AND partially completed as completed
@@ -814,6 +816,8 @@ class TeacherAuditService {
       final data = ts.data();
       if (data == null) continue;
       final dataMap = data as Map<String, dynamic>;
+      // A leadership clock-in is paid through leader pay, not here.
+      if (!countsInTeachingAudit(dataMap)) continue;
       final teacherId = dataMap['teacher_id'] as String?;
       if (teacherId == null) continue;
 
@@ -1412,7 +1416,8 @@ class TeacherAuditService {
       // **OPTIMIZATION: Early exit for out-of-range shifts**
       if (!_isDateInRange(start, startDate, endDate)) continue;
 
-      scheduled++;
+      // A paused class stays in the list as cancelled but was not due.
+      if (!isPausedClass(dataMap)) scheduled++;
 
       // **OPTIMIZATION: Extract all fields once (reduce map lookups)**
       final status = dataMap['status'] ?? 'scheduled';
@@ -1648,7 +1653,19 @@ class TeacherAuditService {
       options: snapOpts,
       firestore: _firestore,
     );
-    return ShiftDocs(docs);
+    // Leadership duties, meetings and trainings are not classes: they belong
+    // to the leader's own pay, never to a teaching audit.
+    return ShiftDocs(teachingRecordsOnly(docs));
+  }
+
+  /// [docs] without leadership duties, meetings and trainings.
+  @visibleForTesting
+  static List<QueryDocumentSnapshot> teachingRecordsOnly(
+      Iterable<QueryDocumentSnapshot> docs) {
+    return docs.where((doc) {
+      final data = doc.data();
+      return countsInTeachingAudit(data is Map<String, dynamic> ? data : null);
+    }).toList();
   }
 
   static bool _timesheetDocIsRejected(Map<String, dynamic> d) {
@@ -4976,6 +4993,7 @@ class MonthData {
       final data = doc.data();
       if (data != null) {
         final dataMap = data as Map<String, dynamic>;
+        if (!countsInTeachingAudit(dataMap)) continue;
         final tid = dataMap['teacher_id'] as String?;
         if (tid != null) {
           (timesheetsByTeacher[tid] ??= []).add(doc);

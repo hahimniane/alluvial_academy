@@ -9,6 +9,7 @@ import {
   CalendarClock,
   CalendarDays,
   CalendarPlus,
+  CirclePause,
   CalendarOff,
   CalendarSync,
   CheckCircle2,
@@ -41,6 +42,8 @@ import { ShiftSeriesEditDialog } from "@/components/ShiftSeriesEditDialog";
 import { FamilyPauseDialog } from "@/components/FamilyPauseDialog";
 import { MoveClassesDialog } from "@/components/MoveClassesDialog";
 import { MakeupRequestsDialog } from "@/components/MakeupRequestsDialog";
+import { PauseRequestsDialog } from "@/components/PauseRequestsDialog";
+import { loadPauseRequestsForReview } from "@/lib/pauseRequestsClient";
 import { OfferedShiftsDialog } from "@/components/OfferedShiftsDialog";
 import { TemplateManagerDialog } from "@/components/TemplateManagerDialog";
 import {
@@ -174,6 +177,12 @@ export function ShiftsAdmin() {
   const [familyPauseOpen, setFamilyPauseOpen] = useState(false);
   const [moveClassesOpen, setMoveClassesOpen] = useState(false);
   const [makeupRequestsOpen, setMakeupRequestsOpen] = useState(false);
+  const [pauseRequestsOpen, setPauseRequestsOpen] = useState(false);
+  const [pauseWaiting, setPauseWaiting] = useState(0);
+  const refreshPauseWaiting = useCallback(() => {
+    loadPauseRequestsForReview().then((rows) => setPauseWaiting(rows.pending.length)).catch(() => {});
+  }, []);
+  useEffect(refreshPauseWaiting, [refreshPauseWaiting]);
   const [offeredOpen, setOfferedOpen] = useState(false);
   // Classes on offer to other teachers; null until the first load.
   const [offers, setOffers] = useState<OpenOffer[] | null>(null);
@@ -480,6 +489,17 @@ export function ShiftsAdmin() {
               <span className="hidden sm:inline">Makeup Requests</span>
             </button>
             <button
+              id="pause-requests-button"
+              type="button"
+              onClick={() => setPauseRequestsOpen(true)}
+              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[#FDE68A] px-3 text-sm font-semibold text-[#B45309] hover:bg-[#FFFBEB]"
+              title="Pause requests"
+            >
+              <CirclePause size={16} />
+              <span className="hidden sm:inline">Pause Requests</span>
+              {pauseWaiting > 0 ? <span className="grid h-5 min-w-5 place-items-center rounded-full bg-[#D97706] px-1 text-[11px] font-bold text-white">{pauseWaiting}</span> : null}
+            </button>
+            <button
               type="button"
               onClick={() => {
                 setOfferedOpen(true);
@@ -664,6 +684,17 @@ export function ShiftsAdmin() {
           )}
         </section>
 
+        {pauseRequestsOpen ? (
+          <PauseRequestsDialog
+            adminTimezone={adminTimezone}
+            onClose={() => setPauseRequestsOpen(false)}
+            onChanged={() => {
+              refreshPauseWaiting();
+              void loadShiftCounts().then(setGlobalCounts).catch(() => {});
+              void refreshShifts(weekStart);
+            }}
+          />
+        ) : null}
         {makeupRequestsOpen ? (
           <MakeupRequestsDialog
             adminTimezone={adminTimezone}

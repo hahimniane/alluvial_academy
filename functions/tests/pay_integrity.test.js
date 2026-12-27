@@ -120,3 +120,45 @@ test('the check runs daily but the email goes out on Monday, New York time', () 
   // Late Sunday evening in New York is already Monday in UTC: still no email.
   expect(_isEmailDay(new Date('2026-12-28T03:00:00Z'))).toBe(false);
 });
+
+describe('which clocked hours a teaching audit answers for', () => {
+  const {_teachingHoursByTeacher} = require('../handlers/pay_integrity');
+
+  test('leadership duties, meetings and trainings are left out', () => {
+    const hours = _teachingHoursByTeacher([
+      {teacher_id: 'a', status: 'approved', total_hours: '01:00:00', shift_category: 'teaching'},
+      {teacher_id: 'a', status: 'approved', total_hours: '04:00:00', shift_category: 'leadership'},
+      {teacher_id: 'a', status: 'approved', total_hours: '01:00:00', shift_category: 'meeting'},
+      {teacher_id: 'a', status: 'approved', total_hours: '02:00:00', shift_category: 'Training'},
+      {teacher_id: 'b', status: 'approved', total_hours: '03:00:00', shift_category: 'leadership'},
+    ]);
+    expect(hours).toEqual({a: 1});
+  });
+
+  test('an entry with no category is a class', () => {
+    const hours = _teachingHoursByTeacher([
+      {teacher_id: 'a', status: 'approved', total_hours: '00:30:00'},
+      {teacher_id: 'a', status: 'approved', total_hours: '00:30:00', shift_category: ''},
+      {teacher_id: 'a', status: 'approved', total_hours: '00:30:00', shift_category: null},
+    ]);
+    expect(hours).toEqual({a: 1.5});
+  });
+
+  test('only approved entries with an owner count', () => {
+    const hours = _teachingHoursByTeacher([
+      {teacher_id: 'a', status: 'pending', total_hours: '01:00:00'},
+      {teacher_id: 'a', status: 'rejected', total_hours: '01:00:00'},
+      {teacher_id: '', status: 'approved', total_hours: '01:00:00'},
+      {teacher_id: 'a', status: 'Approved', total_hours: '02:00:00'},
+    ]);
+    expect(hours).toEqual({a: 2});
+  });
+
+  test('a leader who also teaches is compared on teaching hours alone', () => {
+    const timesheetHours = _teachingHoursByTeacher([
+      {teacher_id: 'lead', status: 'approved', total_hours: '02:00:00', shift_category: 'teaching'},
+      {teacher_id: 'lead', status: 'approved', total_hours: '40:00:00', shift_category: 'leadership'},
+    ]);
+    expect(_compareMonth({timesheetHours, auditHours: {lead: 2}})).toEqual([]);
+  });
+});

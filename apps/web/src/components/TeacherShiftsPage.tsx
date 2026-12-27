@@ -33,6 +33,8 @@ import { tr, dateLocale} from "@/lib/i18n";
 import { TeacherMakeupRequestDialog } from "@/components/TeacherMakeupRequestDialog";
 import { canRequestMakeup, isShiftAfterStrictPolicy, latestRequestByShift, type MakeupRequest, type MakeupSourceShift } from "@/lib/makeupRequests";
 import { loadTeacherMakeupRequests } from "@/lib/makeupRequestsClient";
+import { PAUSE_REASONS, canRequestPause, latestPauseRequestByShift, pauseDays, pauseQuickPicks, pauseSelection, pauseStateFor, pendingPauseShiftIds, type PauseRequest, type PauseState } from "@/lib/pauseRequests";
+import { loadTeacherPauseRequests, requestClassPause, reviewPauseRequest } from "@/lib/pauseRequestsClient";
 import { OFFER_WINDOW_DAYS, canOfferShift, canWithdrawOffer, offerQuickPicks, offerReportNotes, offerSelection, sameSelection, seriesOfferDays, seriesIdOf, type OfferFailure, type SeriesShift } from "@/lib/shiftTrading";
 import { setShiftOffers } from "@/lib/shiftTradingClient";
 
@@ -68,12 +70,16 @@ type TeacherShift = {
   formResponseId: string;
   isPublished: boolean;
   templateId: string;
+  /** Cancelled by a pause, not by an ordinary cancellation. */
+  paused: boolean;
+  /** The teacher asked to pause it and an admin has not answered yet. */
+  pauseWaiting: boolean;
 };
 
 export function TeacherShiftsPage() {
   const [access, setAccess] = useState<AccessState>("checking");
   const [summary, setSummary] = useState<TeacherSummary>({ displayName: "Teacher", firstName: "Teacher", initials: "TE" });
-  const [shifts, setShifts] = useState<TeacherShift[]>([]);
+  const [loadedShifts, setShifts] = useState<TeacherShift[]>([]);
   const [loading, setLoading] = useState(true);
   const [anchorDate, setAnchorDate] = useState(() => new Date());
   const [viewMode, setViewMode] = useState<"grid" | "list">("list");
@@ -88,6 +94,24 @@ export function TeacherShiftsPage() {
   const [makeupRequests, setMakeupRequests] = useState<Map<string, MakeupRequest>>(() => new Map());
   const [makeupShift, setMakeupShift] = useState<TeacherShift | null>(null);
   const [offerBusyShiftId, setOfferBusyShiftId] = useState<string | null>(null);
+  const [pauseRequests, setPauseRequests] = useState<PauseRequest[]>([]);
+  const [pauseBusy, setPauseBusy] = useState(false);
+  // Opens the issue dialog straight on the pause option.
+  const [issueStart, setIssueStart] = useState<"pause" | null>(null);
+  const pauseByShift = useMemo(() => latestPauseRequestByShift(pauseRequests), [pauseRequests]);
+  const pausePendingIds = useMemo(() => pendingPauseShiftIds(pauseRequests), [pauseRequests]);
+  const shifts = useMemo(
+    () => loadedShifts.map((shift) => (pausePendingIds.has(shift.id) ? { ...shift, pauseWaiting: true } : shift)),
+    [loadedShifts, pausePendingIds],
+  );
+
+  const refreshPauseRequests = async (uid: string) => {
+    try {
+      setPauseRequests(await loadTeacherPauseRequests(uid));
+    } catch {
+      // The schedule works without them; a retry happens on the next load.
+    }
+  };
 
   const refreshMakeupRequests = async (uid: string) => {
     try {
@@ -123,6 +147,20 @@ export function TeacherShiftsPage() {
       showNotice(error instanceof Error ? error.message : "Could not update this shift.");
     } finally {
       setClockBusyShiftId(null);
+    }
+  };
+
+  const handleWithdrawPause = async (request: PauseRequest) => {
+    if (!currentUser || pauseBusy) return;
+    setPauseBusy(true);
+    try {
+      await reviewPauseRequest({ requestId: request.id, decision: "withdraw" });
+      showNotice(tr("Pause request withdrawn. The class stays on your schedule."));
+      await refreshPauseRequests(currentUser.uid);
+    } catch (error) {
+      showNotice(error instanceof Error && error.message ? tr(error.message) : tr("Could not withdraw this request. Try again."));
+    } finally {
+      setPauseBusy(false);
     }
   };
 
@@ -171,6 +209,7 @@ export function TeacherShiftsPage() {
         const loaded = await loadTeacherShifts(nextUser.uid);
         if (mounted) setShifts(loaded);
         if (mounted) void refreshMakeupRequests(nextUser.uid);
+        if (mounted) void refreshPauseRequests(nextUser.uid);
       } catch {
         if (mounted) setAccess("denied");
       } finally {
@@ -266,9 +305,18 @@ export function TeacherShiftsPage() {
             onClockAction={handleClockAction}
             onClose={() => setSelectedShift(null)}
             onReportIssue={() => {
+              setIssueStart(null);
               setIssueShift(selectedShift);
               setSelectedShift(null);
             }}
+            pauseRequest={pauseByShift.get(selectedShift.id)}
+            pauseBusy={pauseBusy}
+            onRequestPause={() => {
+              setIssueStart("pause");
+              setIssueShift(selectedShift);
+              setSelectedShift(null);
+            }}
+            onWithdrawPause={handleWithdrawPause}
             makeupRequest={makeupRequests.get(selectedShift.id)}
             onRequestMakeup={() => setMakeupShift(selectedShift)}
             offerBusy={offerBusyShiftId === selectedShift.id}
@@ -292,6 +340,7 @@ export function TeacherShiftsPage() {
             onClose={() => setSettingsOpen(false)}
             onReportShift={(shift) => {
               setSettingsOpen(false);
+              setIssueStart(null);
               setIssueShift(shift);
             }}
             onTimezoneOnly={() => {
@@ -304,10 +353,13 @@ export function TeacherShiftsPage() {
           <ReportScheduleIssueDialog
             shift={issueShift}
             user={currentUser}
+            startOn={issueStart}
+            pausePendingIds={pausePendingIds}
             onClose={() => setIssueShift(null)}
             onSubmitted={(message) => {
               showNotice(message);
               void loadTeacherShifts(currentUser.uid).then(setShifts).catch(() => undefined);
+              void refreshPauseRequests(currentUser.uid);
             }}
           />
         ) : null}
@@ -583,6 +635,7 @@ function ShiftPill({ shift, onSelect }: { shift: TeacherShift; onSelect: (shift:
       <p className="flex items-center gap-2 font-black">
         <span className="min-w-0 truncate">{shift.title}</span>
         {canWithdrawOffer(shift) ? <span className="shrink-0 rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-black uppercase text-emerald-700">{tr("Offered")}</span> : null}
+        {shift.pauseWaiting ? <span className="shrink-0 rounded-md bg-amber-50 px-2 py-0.5 text-[10px] font-black uppercase text-amber-700">{tr("Pause requested")}</span> : null}
       </p>
       <p className="mt-1 text-xs font-semibold text-[#2563EB]">{formatTimeRange(shift.start, shift.end)}</p>
       {shift.studentNames.length ? <p className="mt-1 truncate text-xs font-medium text-[#64748B]">{shift.studentNames.join(", ")}</p> : null}
@@ -696,6 +749,7 @@ function TimelineShiftCard({
             <span className="flex flex-col items-end gap-1">
               <span className={`rounded-md px-2 py-1 text-[10px] font-black uppercase ${config.badge}`}>{config.label}</span>
               {shift.isPublished ? <span className="rounded-md bg-emerald-50 px-2 py-1 text-[10px] font-black uppercase text-emerald-700">{tr("Offered")}</span> : null}
+              {shift.pauseWaiting ? <span className="rounded-md bg-amber-50 px-2 py-1 text-[10px] font-black uppercase text-amber-700">{tr("Pause requested")}</span> : null}
             </span>
           </div>
           <p className="mt-3 inline-flex items-center gap-1 text-sm text-[#64748B]">
@@ -761,6 +815,10 @@ function ShiftDetailsDialog({
   onClockAction,
   onClose,
   onReportIssue,
+  pauseRequest,
+  pauseBusy,
+  onRequestPause,
+  onWithdrawPause,
   makeupRequest,
   onRequestMakeup,
   offerBusy,
@@ -771,6 +829,10 @@ function ShiftDetailsDialog({
   onClockAction: (shift: TeacherShift) => void;
   onClose: () => void;
   onReportIssue: () => void;
+  pauseRequest: PauseRequest | undefined;
+  pauseBusy: boolean;
+  onRequestPause: () => void;
+  onWithdrawPause: (request: PauseRequest) => void;
   makeupRequest: MakeupRequest | undefined;
   onRequestMakeup: () => void;
   offerBusy: boolean;
@@ -785,6 +847,11 @@ function ShiftDetailsDialog({
   const makeupFlow = reportStatus === "missed" && isShiftAfterStrictPolicy(shift.start);
   const reportRequired = !makeupFlow && (["completed", "fullycompleted", "partiallycompleted", "missed"].includes(reportStatus) || Boolean(shift.end && shift.end < now));
   const offered = canWithdrawOffer(shift, now);
+  const upcoming = shift.status === "scheduled" && Boolean(shift.start && shift.start > now);
+  const answer = pauseStateFor(pauseRequest, shift.id, shift.status);
+  // A declined request is worth showing only while the class is still ahead.
+  const pauseState = answer === "declined" && !upcoming ? null : answer;
+  const canAskPause = canRequestPause(shift, now, pauseState === "waiting");
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 px-4">
       <section className="w-full max-w-[560px] rounded-2xl bg-white p-6 shadow-xl">
@@ -814,7 +881,13 @@ function ShiftDetailsDialog({
         {offered ? (
           <p className="mt-4 rounded-xl bg-[#F0FDF4] px-3 py-2 text-xs font-medium text-[#166534]">{tr("Other teachers can claim this class. It stays yours until someone does.")}</p>
         ) : null}
+        {pauseState && pauseRequest ? <PauseStatusPanel state={pauseState} request={pauseRequest} busy={pauseBusy} onWithdraw={() => onWithdrawPause(pauseRequest)} /> : null}
         <div className="mt-6 flex flex-wrap justify-end gap-3">
+          {canAskPause ? (
+            <button id="ask-to-pause" type="button" onClick={onRequestPause} className="inline-flex items-center gap-2 rounded-xl border border-amber-200 px-4 py-2 text-sm font-bold text-amber-700 hover:bg-amber-50">
+              {tr("Ask to pause")}
+            </button>
+          ) : null}
           {offered ? (
             <button type="button" disabled={offerBusy} onClick={() => onWithdrawOffer(shift)} className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 px-4 py-2 text-sm font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-70">
               {offerBusy ? tr("Updating...") : tr("Take offer back")}
@@ -844,6 +917,36 @@ function ShiftDetailsDialog({
       </section>
     </div>
   );
+}
+
+/** What the teacher's pause request did to this class. */
+function PauseStatusPanel({ state, request, busy, onWithdraw }: { state: PauseState; request: PauseRequest; busy: boolean; onWithdraw: () => void }) {
+  if (state === "waiting") {
+    return (
+      <div id="pause-request-status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3">
+        <p className="text-sm font-semibold text-[#92400E]">{tr("Pause request waiting for an admin")}</p>
+        <button type="button" disabled={busy} onClick={onWithdraw} className="rounded-lg border border-[#FCD34D] px-3 py-1.5 text-xs font-bold text-[#92400E] hover:bg-[#FEF3C7] disabled:opacity-70">
+          {busy ? tr("Updating...") : tr("Withdraw request")}
+        </button>
+      </div>
+    );
+  }
+  if (state === "paused") {
+    return (
+      <div id="pause-request-status" className="mt-4 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-4 py-3">
+        <p className="text-sm font-semibold text-[#15803D]">{tr("This class is paused. An admin approved your request.")}</p>
+      </div>
+    );
+  }
+  if (state === "declined") {
+    return (
+      <div id="pause-request-status" className="mt-4 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3">
+        <p className="text-[13px] font-semibold text-[#991B1B]">{tr("Your pause request was declined.")}</p>
+        {request.declineReason ? <p className="mt-1 text-[13px] text-[#B91C1C]">{request.declineReason}</p> : null}
+      </div>
+    );
+  }
+  return null;
 }
 
 function formatMakeupTime(date: Date) {
@@ -964,15 +1067,19 @@ function formatOfferDay(date: Date) {
   return date.toLocaleDateString(dateLocale(), { weekday: "short", month: "short", day: "numeric" });
 }
 
-function ReportScheduleIssueDialog({ shift, user, onClose, onSubmitted }: { shift: TeacherShift; user: User; onClose: () => void; onSubmitted: (message: string) => void }) {
+function ReportScheduleIssueDialog({ shift, user, startOn, pausePendingIds, onClose, onSubmitted }: { shift: TeacherShift; user: User; startOn: "pause" | null; pausePendingIds: ReadonlySet<string>; onClose: () => void; onSubmitted: (message: string) => void }) {
   const offerable = canOfferShift(shift);
+  const pausable = canRequestPause(shift, new Date(), pausePendingIds.has(shift.id));
   const issueOptions = [
     ["timezone", "My timezone is wrong"],
     ["incorrect_time", "Shift time is incorrect"],
     ...(offerable ? [["publish", "Offer shift to other teachers"]] : []),
+    ...(pausable ? [["pause", "Ask to pause this class"]] : []),
     ["other", "Other issue"],
   ];
-  const [issueType, setIssueType] = useState("timezone");
+  const [issueType, setIssueType] = useState(startOn === "pause" && pausable ? "pause" : "timezone");
+  const [pauseTicked, setPauseTicked] = useState<string[]>([shift.id]);
+  const [pauseReason, setPauseReason] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -983,7 +1090,7 @@ function ReportScheduleIssueDialog({ shift, user, onClose, onSubmitted }: { shif
   const [failures, setFailures] = useState<OfferFailure[]>([]);
 
   useEffect(() => {
-    if (!offerable || !shift.templateId) return;
+    if (!(offerable || pausable) || !shift.templateId) return;
     let live = true;
     void fetchTeacherShiftDocs(user.uid, { daysBack: 0, daysForward: OFFER_WINDOW_DAYS }).then((docs) => {
       if (live) setSeriesShifts(docs.map((entry) => normalizeShift(entry.id, entry.data() as Record<string, unknown>)));
@@ -991,7 +1098,7 @@ function ReportScheduleIssueDialog({ shift, user, onClose, onSubmitted }: { shif
     return () => {
       live = false;
     };
-  }, [offerable, shift.templateId, user.uid]);
+  }, [offerable, pausable, shift.templateId, user.uid]);
 
   const days = useMemo(() => {
     const offeredHere = (entry: TeacherShift) => (justOffered.includes(entry.id) ? { ...entry, isPublished: true } : entry);
@@ -999,6 +1106,10 @@ function ReportScheduleIssueDialog({ shift, user, onClose, onSubmitted }: { shif
   }, [justOffered, seriesShifts, shift]);
   const quickPicks = useMemo(() => offerQuickPicks(days, shift.id), [days, shift.id]);
   const selection = offerSelection(days, ticked);
+  const pauseDayList = useMemo(() => pauseDays(seriesShiftOf(shift), seriesShifts.map(seriesShiftOf), pausePendingIds), [pausePendingIds, seriesShifts, shift]);
+  const pausePicks = useMemo(() => pauseQuickPicks(pauseDayList, shift.id), [pauseDayList, shift.id]);
+  const pauseIds = pauseSelection(pauseDayList, pauseTicked);
+  const pauseReady = pauseIds.length > 0 && Boolean(pauseReason) && (pauseReason !== "other" || Boolean(notes.trim()));
   const dayLabel = (shiftId: string) => {
     const day = days.find((entry) => entry.id === shiftId);
     return day ? `${formatOfferDay(day.start)}, ${formatTime(day.start)}` : tr("Class");
@@ -1054,6 +1165,12 @@ function ReportScheduleIssueDialog({ shift, user, onClose, onSubmitted }: { shif
     try {
       if (issueType === "publish") {
         await submitOffer();
+        return;
+      }
+      if (issueType === "pause") {
+        await requestClassPause({ shiftIds: pauseIds, reasonCategory: pauseReason, notes: notes.trim() });
+        onSubmitted(tr("Pause request sent. An admin will review it."));
+        onClose();
         return;
       }
       await fileReport(0);
@@ -1121,7 +1238,59 @@ function ReportScheduleIssueDialog({ shift, user, onClose, onSubmitted }: { shif
             </div>
           </div>
         ) : null}
-        <label className="mt-4 block text-sm font-bold text-[#374151]">{tr("Additional Notes (Optional)")}</label>
+        {issueType === "pause" ? (
+          <p id="pause-request-note" className="mt-3 rounded-xl bg-[#FFFBEB] px-3 py-2 text-xs font-medium text-[#92400E]">{tr("An admin reviews your request. The class stays on your schedule until it is approved.")}</p>
+        ) : null}
+        {issueType === "pause" && pauseDayList.length > 1 ? (
+          <div className="mt-4">
+            <p className="text-sm font-bold text-[#374151]">{tr("Days to pause")}</p>
+            {pausePicks.length > 1 ? (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {pausePicks.map((pick) => (
+                  <button
+                    key={pick.kind}
+                    type="button"
+                    onClick={() => setPauseTicked(pick.ids)}
+                    className={`rounded-full border px-3 py-1 text-xs font-bold ${sameSelection(pauseIds, pick.ids) ? "border-[#0386FF] bg-[#EFF6FF] text-[#1D4ED8]" : "border-[#E5E7EB] text-[#334155]"}`}
+                  >
+                    {tr(pick.label, pick.vars)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <div id="pause-days" className="mt-2 grid max-h-[216px] gap-1 overflow-y-auto">
+              {pauseDayList.map((day) => {
+                const waiting = day.state === "requested";
+                return (
+                  <label key={day.id} className={`flex items-center gap-3 rounded-xl border border-[#E5E7EB] px-3 py-2 text-sm ${waiting ? "text-[#94A3B8]" : "cursor-pointer text-[#334155]"}`}>
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-[#0386FF]"
+                      checked={waiting || pauseTicked.includes(day.id)}
+                      disabled={waiting}
+                      onChange={(event) => setPauseTicked((current) => (event.target.checked ? [...current, day.id] : current.filter((id) => id !== day.id)))}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="font-semibold">{formatOfferDay(day.start)}</span>
+                      <span className="text-[#64748B]"> · {formatTimeRange(day.start, day.end ?? day.start)}</span>
+                    </span>
+                    {waiting ? <span className="rounded-md bg-amber-50 px-2 py-1 text-[10px] font-black uppercase text-amber-700">{tr("Requested")}</span> : null}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+        {issueType === "pause" ? (
+          <>
+            <label htmlFor="pause-reason" className="mt-4 block text-sm font-bold text-[#374151]">{tr("Reason")}</label>
+            <select id="pause-reason" value={pauseReason} onChange={(event) => setPauseReason(event.target.value)} className="mt-2 h-11 w-full rounded-xl border border-[#E5E7EB] bg-white px-3 text-sm outline-none focus:border-[#0386FF]">
+              <option value="">{tr("Choose a reason")}</option>
+              {PAUSE_REASONS.map((reason) => <option key={reason.value} value={reason.value}>{tr(reason.label)}</option>)}
+            </select>
+          </>
+        ) : null}
+        <label className="mt-4 block text-sm font-bold text-[#374151]">{issueType === "pause" && pauseReason === "other" ? tr("Notes") : tr("Additional Notes (Optional)")}</label>
         <textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} placeholder={tr("Explain the issue")} className="mt-2 w-full rounded-xl border border-[#E5E7EB] p-3 text-sm outline-none focus:border-[#0386FF]" />
         {error ? <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">{error}</p> : null}
         {failures.length ? (
@@ -1134,7 +1303,7 @@ function ReportScheduleIssueDialog({ shift, user, onClose, onSubmitted }: { shif
         ) : null}
         <div className="mt-5 flex justify-end gap-3">
           <button type="button" onClick={onClose} className="rounded-xl px-4 py-2 text-sm font-bold text-[#64748B]">{tr("Cancel")}</button>
-          <button type="button" onClick={submit} disabled={saving || (issueType === "publish" && !selection.length)} className="rounded-xl bg-[#0386FF] px-5 py-2 text-sm font-bold text-white disabled:bg-[#93C5FD]">{saving ? tr("Submitting...") : tr("Submit")}</button>
+          <button type="button" onClick={submit} disabled={saving || (issueType === "publish" && !selection.length) || (issueType === "pause" && !pauseReady)} className="rounded-xl bg-[#0386FF] px-5 py-2 text-sm font-bold text-white disabled:bg-[#93C5FD]">{saving ? tr("Submitting...") : tr("Submit")}</button>
         </div>
       </section>
     </div>
@@ -1215,6 +1384,8 @@ function normalizeShift(id: string, data: Record<string, unknown>): TeacherShift
     formResponseId: stringValue(data.form_response_id ?? data.formResponseId),
     isPublished: data.is_published === true,
     templateId: seriesIdOf(data),
+    paused: stringValue(data.status) === "cancelled" && Boolean(stringValue(data.pre_pause_status) || stringValue(data.pause_request_id)),
+    pauseWaiting: false,
   };
 }
 
@@ -1517,6 +1688,7 @@ function shiftVisualConfig(shift: TeacherShift) {
   if (shift.status === "partiallyCompleted") return { label: "Partial", color: "#F59E0B", badge: "bg-orange-100 text-orange-700" };
   if (shift.clockInTime && shift.clockOutTime) return { label: "Completed", color: "#8B5CF6", badge: "bg-purple-100 text-purple-700" };
   if (shift.status === "missed" || (shift.end && shift.end < now && shift.status === "scheduled")) return { label: "Missed", color: "#EF4444", badge: "bg-red-100 text-red-700" };
+  if (shift.status === "cancelled" && shift.paused) return { label: "Paused", color: "#D97706", badge: "bg-amber-100 text-amber-700" };
   if (shift.status === "cancelled") return { label: "Cancelled", color: "#9CA3AF", badge: "bg-gray-100 text-gray-700" };
   if (shift.start && shift.start <= now && shift.end && shift.end > now) return { label: "Ready", color: "#10B981", badge: "bg-green-100 text-green-700" };
   return { label: "Upcoming", color: "#0386FF", badge: "bg-blue-100 text-blue-700" };
