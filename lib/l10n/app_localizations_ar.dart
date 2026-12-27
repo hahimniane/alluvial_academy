@@ -19411,4 +19411,43 @@ class AppLocalizationsAr extends AppLocalizations {
   String announcementsEnded(String date) {
     return 'انتهى في $date';
   }
+
+  @override
+  String get clockSectionTeaching => 'التدريس';
+
+  @override
+  String get clockSectionLeadership => 'القيادة';
+
+  @override
+  String get clockSectionTeachingHours => 'ساعات التدريس';
+
+  @override
+  String get clockSectionLeadershipHours => 'ساعات القيادة';
+
+  @override
+  String get clockSectionThisMonth => 'هذا الشهر';
+
+  @override
+  String get clockSectionTeachingClockIn => 'تسجيل الدخول للتدريس';
+
+  @override
+  String get clockSectionLeadershipClockIn => 'تسجيل الدخول للقيادة';
+
+  @override
+  String get clockSectionNoClass => 'لا توجد حصة لتسجيل الدخول إليها حالياً.';
+
+  @override
+  String get clockSectionNoDuty =>
+      'لا توجد مهمة قيادية لتسجيل الدخول إليها حالياً.';
+
+  @override
+  String clockSectionClockOutFirst(String name) {
+    return 'سجّل الخروج من «$name» أولاً.';
+  }
+
+  @override
+  String get clockSectionInProgress => 'قيد التنفيذ';
+
+  @override
+  String get clockSectionClockInNow => 'سجّل الدخول الآن';
 }

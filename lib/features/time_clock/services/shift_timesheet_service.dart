@@ -10,6 +10,15 @@ import 'package:alluwalacademyadmin/features/shift_management/services/wage_mana
 
 import 'package:alluwalacademyadmin/core/utils/app_logger.dart';
 
+import 'clock_sections.dart';
+
+export 'clock_section_entries.dart' show clockEntryFromTimesheet;
+export 'clock_sections.dart';
+
+/// What the time clock reads in one go: the session that is still open, if
+/// any, and every class and duty assigned to the person.
+typedef ClockInState = ({TeachingShift? active, List<TeachingShift> shifts});
+
 class ShiftTimesheetService {
   static FirebaseFirestore get _firestore => FirebaseFirestore.instance;
   static final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -22,6 +31,67 @@ class ShiftTimesheetService {
 
   static bool _isTeachingShift(TeachingShift shift) =>
       shift.category == ShiftCategory.teaching;
+
+  /// Teaching for a class; Leadership for a duty, a meeting or a training.
+  static ClockSection sectionOfShift(TeachingShift shift) =>
+      isLeadershipShift(shift)
+          ? ClockSection.leadership
+          : ClockSection.teaching;
+
+  /// [sectionOfShift] for a class or duty read straight from its
+  /// `teaching_shifts` document. The category is read the way
+  /// [TeachingShift.fromFirestore] reads it, so both always agree.
+  static ClockSection sectionOfShiftFields(Map<String, dynamic> shift) {
+    final raw = shift['shift_category'] ?? shift['shiftCategory'];
+    final category = ShiftCategory.values.firstWhere(
+      (value) => value.name == raw,
+      orElse: () => ShiftCategory.teaching,
+    );
+    return category == ShiftCategory.teaching
+        ? ClockSection.teaching
+        : ClockSection.leadership;
+  }
+
+  /// The classes and duties whose clock-in window is open at [at]: from one
+  /// minute before the start until the end. Earliest start first, so the pick
+  /// never depends on the order Firestore returned them in.
+  static List<TeachingShift> shiftsOpenForClockIn(
+    Iterable<TeachingShift> shifts, {
+    DateTime? at,
+    ClockSection? section,
+  }) {
+    return openForClockIn<TeachingShift>(
+      shifts.where(
+          (shift) => section == null || sectionOfShift(shift) == section),
+      now: at ?? DateTime.now(),
+      start: (shift) => shift.shiftStart,
+      end: (shift) => shift.shiftEnd,
+      id: (shift) => shift.id,
+    );
+  }
+
+  /// A class or duty in the plain form the time clock sections work with.
+  static ClockShift clockShiftOf(TeachingShift shift) => ClockShift(
+        id: shift.id,
+        name: shift.displayName,
+        start: shift.shiftStart,
+        end: shift.shiftEnd,
+        section: sectionOfShift(shift),
+      );
+
+  /// The open session and all of the person's classes and duties, read the
+  /// same way [getValidShiftForClockIn] reads them.
+  static Future<ClockInState> loadClockInState(String teacherId) async {
+    final activeShift = await getActiveShift(teacherId);
+    final snapshot = await _firestore
+        .collection('teaching_shifts')
+        .where('teacher_id', isEqualTo: teacherId)
+        .get();
+    return (
+      active: activeShift?.clockOutTime == null ? activeShift : null,
+      shifts: snapshot.docs.map(TeachingShift.fromFirestore).toList(),
+    );
+  }
 
   static Future<({double rate, String source})> _resolveTimesheetPayRate(
     TeachingShift shift,
@@ -93,8 +163,11 @@ class ShiftTimesheetService {
 
   /// Check if teacher has a valid shift for clock-in or active shift for clock-out
   /// Also returns information about programmed clock-in availability
-  static Future<Map<String, dynamic>> getValidShiftForClockIn(
-      String teacherId) async {
+  ///
+  /// An open session always comes back first, whatever its section. With
+  /// [section], only a class or duty of that section is offered for clock-in.
+  static Future<Map<String, dynamic>> getValidShiftForClockIn(String teacherId,
+      {ClockSection? section}) async {
     try {
       final now = DateTime.now();
       final nowUtc = now.toUtc();
@@ -124,29 +197,13 @@ class ShiftTimesheetService {
           .where('teacher_id', isEqualTo: teacherId)
           .get();
 
-      List<TeachingShift> validShifts = [];
-
-      for (var doc in snapshot.docs) {
-        final shift = TeachingShift.fromFirestore(doc);
-
-        // CONSISTENT TIME HANDLING - Always use UTC for comparisons
-        final shiftStartUtc = shift.shiftStart.toUtc();
-        final shiftEndUtc = shift.shiftEnd.toUtc();
-        // NO GRACE PERIOD - Clock-in only during exact shift time
-        final clockInWindowUtc = shiftStartUtc;
-        final clockOutWindowUtc = shiftEndUtc;
-
-        // Allow clock-in 1 minute before shift start until shift end
-        // Use inclusive comparison (!isBefore and !isAfter) to include exact start/end times
-        // Add 1 minute buffer to start time to allow early clock-in
-        final bufferedStartUtc =
-            clockInWindowUtc.subtract(const Duration(minutes: 1));
-
-        if (!nowUtc.isBefore(bufferedStartUtc) &&
-            !nowUtc.isAfter(clockOutWindowUtc)) {
-          validShifts.add(shift);
-        }
-      }
+      // Allow clock-in 1 minute before shift start until shift end (no grace
+      // period), compared in UTC with both bounds included.
+      final validShifts = shiftsOpenForClockIn(
+        snapshot.docs.map(TeachingShift.fromFirestore),
+        at: nowUtc,
+        section: section,
+      );
 
       if (validShifts.isNotEmpty) {
         final shift = validShifts.first;

@@ -5,6 +5,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import '../models/timesheet_entry.dart';
+import '../services/clock_section_entries.dart';
+import '../services/clock_sections.dart';
 
 import 'package:alluwalacademyadmin/core/utils/app_logger.dart';
 import 'package:alluwalacademyadmin/l10n/app_localizations.dart';
@@ -13,9 +15,25 @@ import 'package:alluwalacademyadmin/l10n/app_localizations.dart';
 class MobileTimesheetView extends StatefulWidget {
   final List<dynamic>? clockInEntries;
 
+  /// Lists only this section's timesheets. Null lists every timesheet.
+  final ClockSection? section;
+
+  /// Receives every timesheet of the person, all sections, after each load.
+  final ValueChanged<List<TimesheetEntry>>? onEntriesLoaded;
+
+  /// Reloads the list each time it notifies.
+  final Listenable? refresh;
+
+  /// Replaces the Firestore read. Tests pass their own rows here.
+  final Future<List<TimesheetEntry>> Function()? loadEntries;
+
   const MobileTimesheetView({
     super.key,
     this.clockInEntries,
+    this.section,
+    this.onEntriesLoaded,
+    this.refresh,
+    this.loadEntries,
   });
 
   @override
@@ -23,6 +41,7 @@ class MobileTimesheetView extends StatefulWidget {
 }
 
 class _MobileTimesheetViewState extends State<MobileTimesheetView> {
+  List<TimesheetEntry> _allEntries = [];
   List<TimesheetEntry> _timesheetData = [];
   bool _isLoading = true;
   String _selectedTimeFilter = 'All Time';
@@ -46,7 +65,30 @@ class _MobileTimesheetViewState extends State<MobileTimesheetView> {
   @override
   void initState() {
     super.initState();
+    widget.refresh?.addListener(_reloadWhenIdle);
     _loadTimesheetData();
+  }
+
+  @override
+  void didUpdateWidget(MobileTimesheetView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.refresh != oldWidget.refresh) {
+      oldWidget.refresh?.removeListener(_reloadWhenIdle);
+      widget.refresh?.addListener(_reloadWhenIdle);
+    }
+    if (widget.section != oldWidget.section) {
+      setState(() => _timesheetData = _applyFilters(_allEntries));
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.refresh?.removeListener(_reloadWhenIdle);
+    super.dispose();
+  }
+
+  void _reloadWhenIdle() {
+    if (mounted && !_isLoading) _loadTimesheetData();
   }
 
   TimesheetStatus _parseStatus(String status) {
@@ -62,82 +104,89 @@ class _MobileTimesheetViewState extends State<MobileTimesheetView> {
     }
   }
 
+  /// Every timesheet of the signed-in person, or null when nobody is signed in.
+  Future<List<TimesheetEntry>?> _fetchEntries() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return null;
+
+    final QuerySnapshot querySnapshot = await FirebaseFirestore.instance
+        .collection('timesheet_entries')
+        .where('teacher_id', isEqualTo: user.uid)
+        .get();
+
+    List<TimesheetEntry> entries = [];
+    for (QueryDocumentSnapshot doc in querySnapshot.docs) {
+      try {
+        final data = doc.data() as Map<String, dynamic>;
+        final entry = TimesheetEntry(
+          documentId: doc.id,
+          date: data['date'] ?? '',
+          subject: data['student_name'] ?? '',
+          start: data['start_time'] ?? '',
+          end: data['end_time'] ?? '',
+          totalHours: data['total_hours'] ?? '00:00',
+          description: data['description'] ?? '',
+          status: _parseStatus(data['status'] ?? 'draft'),
+          source: data['source'] as String?,
+          clockInLatitude: data['clock_in_latitude'] as double?,
+          clockInLongitude: data['clock_in_longitude'] as double?,
+          clockInAddress: data['clock_in_address'] as String?,
+          clockOutLatitude: data['clock_out_latitude'] as double?,
+          clockOutLongitude: data['clock_out_longitude'] as double?,
+          clockOutAddress: data['clock_out_address'] as String?,
+          rawDocumentData: data,
+        );
+        entries.add(entry);
+      } catch (e) {
+        AppLogger.error('Error parsing entry: $e');
+      }
+    }
+    return entries;
+  }
+
   Future<void> _loadTimesheetData() async {
     setState(() => _isLoading = true);
 
     try {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user == null) {
+      final loaded = await (widget.loadEntries ?? _fetchEntries)();
+      if (!mounted) return;
+      if (loaded == null) {
         setState(() => _isLoading = false);
+        widget.onEntriesLoaded?.call(List.unmodifiable(_allEntries));
         return;
       }
 
-      final QuerySnapshot querySnapshot = await FirebaseFirestore.instance
-          .collection('timesheet_entries')
-          .where('teacher_id', isEqualTo: user.uid)
-          .get();
-
-      List<TimesheetEntry> entries = [];
-      for (QueryDocumentSnapshot doc in querySnapshot.docs) {
-        try {
-          final data = doc.data() as Map<String, dynamic>;
-          final entry = TimesheetEntry(
-            documentId: doc.id,
-            date: data['date'] ?? '',
-            subject: data['student_name'] ?? '',
-            start: data['start_time'] ?? '',
-            end: data['end_time'] ?? '',
-            totalHours: data['total_hours'] ?? '00:00',
-            description: data['description'] ?? '',
-            status: _parseStatus(data['status'] ?? 'draft'),
-            source: data['source'] as String?,
-            clockInLatitude: data['clock_in_latitude'] as double?,
-            clockInLongitude: data['clock_in_longitude'] as double?,
-            clockInAddress: data['clock_in_address'] as String?,
-            clockOutLatitude: data['clock_out_latitude'] as double?,
-            clockOutLongitude: data['clock_out_longitude'] as double?,
-            clockOutAddress: data['clock_out_address'] as String?,
-          );
-          entries.add(entry);
-        } catch (e) {
-          AppLogger.error('Error parsing entry: $e');
-        }
-      }
-
-      // Sort by date (most recent first)
-      entries.sort((a, b) {
-        try {
-          // Use correct date format: 'MMM dd, yyyy' (e.g., "Dec 15, 2024")
-          final dateA = DateFormat('MMM dd, yyyy').parse(a.date);
-          final dateB = DateFormat('MMM dd, yyyy').parse(b.date);
-          return dateB.compareTo(dateA);
-        } catch (e) {
-          AppLogger.error(
-              'MobileTimesheetView: Error parsing date "${a.date}" or "${b.date}": $e');
-          return 0;
-        }
-      });
+      final all = List<TimesheetEntry>.of(loaded);
+      sortTimesheetRowsNewestFirst(all);
 
       AppLogger.error(
-          'MobileTimesheetView: Loaded ${entries.length} total entries');
+          'MobileTimesheetView: Loaded ${all.length} total entries');
 
-      // Apply filters
-      entries = _applyFilters(entries);
+      final entries = _applyFilters(all);
 
       AppLogger.debug(
           'MobileTimesheetView: After filters (Time: $_selectedTimeFilter, Status: $_selectedStatusFilter): ${entries.length} entries');
 
       setState(() {
+        _allEntries = all;
         _timesheetData = entries;
         _isLoading = false;
       });
+      widget.onEntriesLoaded?.call(List.unmodifiable(all));
     } catch (e) {
       AppLogger.error('Error loading timesheet: $e');
+      if (!mounted) return;
       setState(() => _isLoading = false);
+      widget.onEntriesLoaded?.call(List.unmodifiable(_allEntries));
     }
   }
 
   List<TimesheetEntry> _applyFilters(List<TimesheetEntry> entries) {
+    final section = widget.section;
+    if (section != null) {
+      entries = entries.where((e) => e.clockSection == section).toList();
+    }
+
     // First apply status filter
     if (_selectedStatusFilter != 'All') {
       entries = entries.where((entry) {
@@ -183,7 +232,7 @@ class _MobileTimesheetViewState extends State<MobileTimesheetView> {
         return filtered;
 
       case 'This Week':
-        final weekStart = today.subtract(Duration(days: today.weekday - 1));
+        final weekStart = clockWeekStart(now);
         return entries.where((entry) {
           try {
             final date = DateFormat('MMM dd, yyyy').parse(entry.date);
