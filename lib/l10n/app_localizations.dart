@@ -4635,7 +4635,7 @@ abstract class AppLocalizations {
   /// No description provided for @additionalNotesOptional.
   ///
   /// In en, this message translates to:
-  /// **'Additional Notes Optional'**
+  /// **'Additional notes (optional)'**
   String get additionalNotesOptional;
 
   /// No description provided for @adjustPayment.
@@ -8403,7 +8403,7 @@ abstract class AppLocalizations {
   /// No description provided for @explainTheIssue.
   ///
   /// In en, this message translates to:
-  /// **'Explain The Issue'**
+  /// **'Explain the issue'**
   String get explainTheIssue;
 
   /// No description provided for @explainWhyYouAreEditingThis.
@@ -17295,7 +17295,7 @@ abstract class AppLocalizations {
   /// No description provided for @whatSTheIssue.
   ///
   /// In en, this message translates to:
-  /// **'What SThe Issue'**
+  /// **'What\'s the issue?'**
   String get whatSTheIssue;
 
   /// No description provided for @whatShouldTheCorrectTimesBe.

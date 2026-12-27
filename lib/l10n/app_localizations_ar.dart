@@ -2475,7 +2475,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get additionalInformation => 'Additional Information';
 
   @override
-  String get additionalNotesOptional => 'Additional Notes Optional';
+  String get additionalNotesOptional => 'ملاحظات إضافية (اختياري)';
 
   @override
   String get adjustPayment => 'Adjust Payment';
@@ -4426,7 +4426,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get expand => 'Expand';
 
   @override
-  String get explainTheIssue => 'Explain The Issue';
+  String get explainTheIssue => 'اشرح المشكلة';
 
   @override
   String get explainWhyYouAreEditingThis => 'Explain Why You Are Editing This';
@@ -9166,7 +9166,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get whatNeedsToBeDone => 'What Needs To Be Done';
 
   @override
-  String get whatSTheIssue => 'What SThe Issue';
+  String get whatSTheIssue => 'ما المشكلة؟';
 
   @override
   String get whatShouldTheCorrectTimesBe => 'What Should The Correct Times Be';

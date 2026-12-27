@@ -2548,7 +2548,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get additionalInformation => 'Informations complémentaires';
 
   @override
-  String get additionalNotesOptional => 'Notes complémentaires Facultatives';
+  String get additionalNotesOptional => 'Notes complémentaires (facultatif)';
 
   @override
   String get adjustPayment => 'Ajustement du paiement';
@@ -4573,7 +4573,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get expand => 'Élargir';
 
   @override
-  String get explainTheIssue => 'Expliquer le problème';
+  String get explainTheIssue => 'Expliquez le problème';
 
   @override
   String get explainWhyYouAreEditingThis =>
@@ -9436,7 +9436,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get whatNeedsToBeDone => 'Ce qu\'il faut faire';
 
   @override
-  String get whatSTheIssue => 'Qu\'est-ce que le problème';
+  String get whatSTheIssue => 'Quel est le problème ?';
 
   @override
   String get whatShouldTheCorrectTimesBe => 'Que devrait être le temps correct';
