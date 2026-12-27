@@ -35218,6 +35218,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Ended {date}'**
   String announcementsEnded(String date);
+
+  /// No description provided for @clockSectionTeaching.
+  ///
+  /// In en, this message translates to:
+  /// **'Teaching'**
+  String get clockSectionTeaching;
+
+  /// No description provided for @clockSectionLeadership.
+  ///
+  /// In en, this message translates to:
+  /// **'Leadership'**
+  String get clockSectionLeadership;
+
+  /// No description provided for @clockSectionTeachingHours.
+  ///
+  /// In en, this message translates to:
+  /// **'Teaching hours'**
+  String get clockSectionTeachingHours;
+
+  /// No description provided for @clockSectionLeadershipHours.
+  ///
+  /// In en, this message translates to:
+  /// **'Leadership hours'**
+  String get clockSectionLeadershipHours;
+
+  /// No description provided for @clockSectionThisMonth.
+  ///
+  /// In en, this message translates to:
+  /// **'This month'**
+  String get clockSectionThisMonth;
+
+  /// No description provided for @clockSectionTeachingClockIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Teaching clock-in'**
+  String get clockSectionTeachingClockIn;
+
+  /// No description provided for @clockSectionLeadershipClockIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Leadership clock-in'**
+  String get clockSectionLeadershipClockIn;
+
+  /// No description provided for @clockSectionNoClass.
+  ///
+  /// In en, this message translates to:
+  /// **'No class to clock into right now.'**
+  String get clockSectionNoClass;
+
+  /// No description provided for @clockSectionNoDuty.
+  ///
+  /// In en, this message translates to:
+  /// **'No leadership duty to clock into right now.'**
+  String get clockSectionNoDuty;
+
+  /// No description provided for @clockSectionClockOutFirst.
+  ///
+  /// In en, this message translates to:
+  /// **'Clock out of \"{name}\" first.'**
+  String clockSectionClockOutFirst(String name);
+
+  /// No description provided for @clockSectionInProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'In progress'**
+  String get clockSectionInProgress;
+
+  /// No description provided for @clockSectionClockInNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Clock in now'**
+  String get clockSectionClockInNow;
 }
 
 class _AppLocalizationsDelegate

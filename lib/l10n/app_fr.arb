@@ -7706,5 +7706,17 @@
   "announcementsTitleTooLong": "Le titre peut contenir jusqu'à {max} caractères.",
   "announcementsMessageTooLong": "Le message peut contenir jusqu'à {max} caractères.",
   "announcementsShownUntil": "Affichée jusqu'au {date}",
-  "announcementsEnded": "Terminée le {date}"
+  "announcementsEnded": "Terminée le {date}",
+  "clockSectionTeaching": "Enseignement",
+  "clockSectionLeadership": "Direction",
+  "clockSectionTeachingHours": "Heures d'enseignement",
+  "clockSectionLeadershipHours": "Heures de direction",
+  "clockSectionThisMonth": "Ce mois-ci",
+  "clockSectionTeachingClockIn": "Pointage enseignement",
+  "clockSectionLeadershipClockIn": "Pointage direction",
+  "clockSectionNoClass": "Aucun cours à pointer pour le moment.",
+  "clockSectionNoDuty": "Aucune mission de direction à pointer pour le moment.",
+  "clockSectionClockOutFirst": "Pointez d'abord la sortie de « {name} ».",
+  "clockSectionInProgress": "En cours",
+  "clockSectionClockInNow": "À pointer maintenant"
 }

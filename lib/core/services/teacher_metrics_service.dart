@@ -147,6 +147,26 @@ class MonthlyPayComputation {
       rows.fold(0.0, (total, row) => total + row.finalPay);
 }
 
+class _MetricsInputs {
+  const _MetricsInputs({
+    required this.teacherId,
+    required this.start,
+    required this.end,
+    required this.timesheetDocs,
+    required this.shiftDocs,
+    required this.formDocs,
+    required this.subjectRates,
+  });
+
+  final String teacherId;
+  final DateTime start;
+  final DateTime end;
+  final List<QueryDocumentSnapshot> timesheetDocs;
+  final List<QueryDocumentSnapshot> shiftDocs;
+  final List<QueryDocumentSnapshot> formDocs;
+  final Map<String, double> subjectRates;
+}
+
 /// Service for aggregating teacher metrics from live Firestore data.
 /// This is the canonical source of truth for teacher metrics across web, mobile, and audit.
 class TeacherMetricsService {
@@ -190,230 +210,300 @@ class TeacherMetricsService {
     required DateTime end,
   }) async {
     try {
-      AppLogger.debug(
-          'TeacherMetricsService: Aggregating for $teacherId from $start to $end');
-
-      final now = DateTime.now();
-      final shiftWindowEnd = end.isBefore(now) ? end : now;
-
-      var timesheetDocs = <QueryDocumentSnapshot>[];
-      try {
-        final snap = await _firestore
-            .collection('timesheet_entries')
-            .where('teacher_id', isEqualTo: teacherId)
-            .get();
-        timesheetDocs = snap.docs;
-      } catch (e, st) {
-        AppLogger.error(
-          'TeacherMetricsService: timesheet_entries failed for $teacherId: $e',
-          error: e,
-          stackTrace: st,
-        );
-      }
-
-      var shiftDocs = <QueryDocumentSnapshot>[];
-      try {
-        shiftDocs = await ShiftArchiveReader.inRange(
-          start: Timestamp.fromDate(start),
-          end: Timestamp.fromDate(shiftWindowEnd),
-          teacherId: teacherId,
-          firestore: _firestore,
-        );
-      } catch (e, st) {
-        AppLogger.error(
-          'TeacherMetricsService: teaching_shifts failed for $teacherId: $e',
-          error: e,
-          stackTrace: st,
-        );
-      }
-
-      var formDocs = <QueryDocumentSnapshot>[];
-      try {
-        final snap = await _firestore
-            .collection('form_responses')
-            .where('userId', isEqualTo: teacherId)
-            .get();
-        formDocs = snap.docs;
-      } catch (e, st) {
-        AppLogger.error(
-          'TeacherMetricsService: form_responses failed for $teacherId: $e',
-          error: e,
-          stackTrace: st,
-        );
-      }
-
-      final subjectRates = await _fetchSubjectHourlyRates();
-      final monthlyPay = computeMonthlyPayForTeacher(
-        shifts: shiftDocs.map((doc) => MapEntry(doc.id, _snapshotMap(doc))),
-        timesheets: timesheetDocs.map(_snapshotMap),
-        forms: formDocs.map(_snapshotMap),
-        subjectHourlyRatesByName: subjectRates,
+      final inputs = await _loadInputs(
+        teacherId: teacherId,
+        start: start,
+        end: end,
       );
-
-      final formMapsForLeave = <Map<String, dynamic>>[];
-      for (final d in formDocs) {
-        formMapsForLeave.add(_snapshotMap(d));
-      }
-      final leavePeriods = TeacherLeavePeriods.periodsForTeacherFromFormDocs(
-        formMapsForLeave,
-        teacherId,
-      );
-
-      final validShiftIds = shiftDocs.map((d) => d.id).toSet();
-      final validShiftIdSuffixes = <String>{};
-      for (final sid in validShiftIds) {
-        if (sid.length >= 8) {
-          validShiftIdSuffixes.add(sid.substring(sid.length - 8));
-        }
-      }
-      final timesheetMaps = <Map<String, dynamic>>[];
-      for (final d in timesheetDocs) {
-        timesheetMaps.add(_snapshotMap(d));
-      }
-      final proofFormIds = formResponseIdsWithTimesheetProof(timesheetMaps);
-
-      int scheduledClasses = shiftDocs.length;
-      int completedClasses = 0;
-      int missedClasses = 0;
-      int cancelledClasses = 0;
-      double hoursWorked = 0.0;
-      double payApproved = 0.0;
-      double payPaid = 0.0;
-      double payPending = 0.0;
-      int formsRequired = 0;
-      int lateClockIns = 0;
-
-      final calendarYm = _calendarYearMonthForRange(start, end);
-      final int formsSubmitted;
-      if (calendarYm != null) {
-        final monthFormDocs = <QueryDocumentSnapshot>[];
-        for (final d in formDocs) {
-          final ymField = _snapshotMap(d)['yearMonth']?.toString();
-          if (ymField == calendarYm) {
-            monthFormDocs.add(d);
-          }
-        }
-        final acceptance = TeachingFormAcceptanceForMonth.compute(
-          forms: monthFormDocs,
-          shifts: shiftDocs,
-          timesheets: timesheetDocs,
-          startDate: start,
-          endDate: end,
-          yearMonth: calendarYm,
-        );
-        formsSubmitted =
-            ReadinessFormKpi.submittedCountForAcceptedTeachingForms(
-          shifts: shiftDocs,
-          acceptedTeachingForms: acceptance.acceptedForms,
-          startDate: start,
-          endDate: end,
-        );
-      } else {
-        final linkedReadinessFormIds = <String>{};
-        for (final formDoc in formDocs) {
-          final data = _snapshotMap(formDoc);
-          if (!TeachingFormClassification.isTeachingFormData(data)) continue;
-          final submittedAt = data['submittedAt'] as Timestamp?;
-          if (submittedAt != null) {
-            final sd = submittedAt.toDate();
-            if (sd.isBefore(start) || sd.isAfter(end)) continue;
-          }
-          final shiftId = data['shiftId'] as String?;
-          final linkedByExact =
-              shiftId != null && validShiftIds.contains(shiftId);
-          final linkedBySuffix = shiftId != null &&
-              shiftId.length >= 8 &&
-              validShiftIdSuffixes.contains(shiftId.length > 8
-                  ? shiftId.substring(shiftId.length - 8)
-                  : shiftId);
-          if (!linkedByExact && !linkedBySuffix) continue;
-
-          if (TeachingFormClassification
-              .requiresTimesheetProofForTeachingAcceptance(data)) {
-            if (proofFormIds.contains(formDoc.id)) {
-              linkedReadinessFormIds.add(formDoc.id);
-              continue;
-            }
-            if (_formLinksToMissedShift(
-              shiftId,
-              shiftDocs,
-              start,
-              end,
-            )) {
-              linkedReadinessFormIds.add(formDoc.id);
-            }
-            continue;
-          }
-          linkedReadinessFormIds.add(formDoc.id);
-        }
-        formsSubmitted = linkedReadinessFormIds.length;
-      }
-
-      // Process shifts — completion must match [TeachingShift] Firestore `status.name`
-      for (final shiftDoc in shiftDocs) {
-        final shift = _snapshotMap(shiftDoc);
-        final sid = shiftDoc.id;
-        final status = shift['status'] as String?;
-        final startTs = shift['shift_start'] as Timestamp?;
-        final shiftStart = startTs?.toDate();
-
-        if (status == 'cancelled') {
-          cancelledClasses++;
-        } else if (status == 'missed' && shiftStart != null) {
-          if (leavePeriods.any((lp) =>
-              !shiftStart.isBefore(lp.start) && shiftStart.isBefore(lp.end))) {
-          } else {
-            missedClasses++;
-            formsRequired++;
-          }
-        } else if (status == 'completed' ||
-            status == 'fullyCompleted' ||
-            status == 'partiallyCompleted') {
-          completedClasses++;
-          formsRequired++;
-        }
-
-        final payRow = monthlyPay.rowsByShiftId[sid];
-
-        if (payRow != null) {
-          hoursWorked += payRow.workedHours;
-          payPaid += payRow.payPaid;
-          payApproved += payRow.payApproved;
-          payPending += payRow.payPending;
-        }
-
-        // Calculate late clock-ins
-        for (final ts in monthlyPay.timesheetsForShift(sid)) {
-          final clockIn =
-              (ts['clock_in_time'] ?? ts['clock_in_timestamp']) as Timestamp?;
-          final scheduledStartTs = shift['shift_start'] as Timestamp?;
-          if (clockIn != null &&
-              scheduledStartTs != null &&
-              clockIn.toDate().difference(scheduledStartTs.toDate()).inMinutes >
-                  5) {
-            lateClockIns++;
-            break; // Count once per shift
-          }
-        }
-      }
-
-      return TeacherBasicMetrics(
-        scheduledClasses: scheduledClasses,
-        completedClasses: completedClasses,
-        missedClasses: missedClasses,
-        cancelledClasses: cancelledClasses,
-        hoursWorked: hoursWorked,
-        payApproved: payApproved,
-        payPaid: payPaid,
-        payPending: payPending,
-        formsSubmitted: formsSubmitted,
-        formsRequired: formsRequired,
-        lateClockIns: lateClockIns,
-      );
+      return _metricsForShifts(inputs, inputs.shiftDocs);
     } catch (e) {
       AppLogger.error('TeacherMetricsService: Error aggregating metrics: $e');
       return TeacherBasicMetrics.empty();
     }
+  }
+
+  /// [aggregate], once per group of classes, from a single read of the data.
+  ///
+  /// [groupOf] names the group a class belongs to from its Firestore fields
+  /// (for instance teaching classes apart from leadership duties). Every
+  /// figure of a group counts only that group's classes, and the groups add
+  /// up to what [aggregate] returns for hours and pay. A group with no class
+  /// in the period is absent from the result.
+  static Future<Map<K, TeacherBasicMetrics>> aggregateByGroup<K>({
+    required String teacherId,
+    required DateTime start,
+    required DateTime end,
+    required K Function(Map<String, dynamic> shift) groupOf,
+  }) async {
+    try {
+      final inputs = await _loadInputs(
+        teacherId: teacherId,
+        start: start,
+        end: end,
+      );
+      final byGroup = <K, List<QueryDocumentSnapshot>>{};
+      for (final doc in inputs.shiftDocs) {
+        byGroup.putIfAbsent(groupOf(_snapshotMap(doc)), () => []).add(doc);
+      }
+      return {
+        for (final entry in byGroup.entries)
+          entry.key: _metricsForShifts(inputs, entry.value),
+      };
+    } catch (e) {
+      AppLogger.error('TeacherMetricsService: Error aggregating metrics: $e');
+      return {};
+    }
+  }
+
+  static Future<_MetricsInputs> _loadInputs({
+    required String teacherId,
+    required DateTime start,
+    required DateTime end,
+  }) async {
+    AppLogger.debug(
+        'TeacherMetricsService: Aggregating for $teacherId from $start to $end');
+
+    final now = DateTime.now();
+    final shiftWindowEnd = end.isBefore(now) ? end : now;
+
+    var timesheetDocs = <QueryDocumentSnapshot>[];
+    try {
+      final snap = await _firestore
+          .collection('timesheet_entries')
+          .where('teacher_id', isEqualTo: teacherId)
+          .get();
+      timesheetDocs = snap.docs;
+    } catch (e, st) {
+      AppLogger.error(
+        'TeacherMetricsService: timesheet_entries failed for $teacherId: $e',
+        error: e,
+        stackTrace: st,
+      );
+    }
+
+    var shiftDocs = <QueryDocumentSnapshot>[];
+    try {
+      shiftDocs = await ShiftArchiveReader.inRange(
+        start: Timestamp.fromDate(start),
+        end: Timestamp.fromDate(shiftWindowEnd),
+        teacherId: teacherId,
+        firestore: _firestore,
+      );
+    } catch (e, st) {
+      AppLogger.error(
+        'TeacherMetricsService: teaching_shifts failed for $teacherId: $e',
+        error: e,
+        stackTrace: st,
+      );
+    }
+
+    var formDocs = <QueryDocumentSnapshot>[];
+    try {
+      final snap = await _firestore
+          .collection('form_responses')
+          .where('userId', isEqualTo: teacherId)
+          .get();
+      formDocs = snap.docs;
+    } catch (e, st) {
+      AppLogger.error(
+        'TeacherMetricsService: form_responses failed for $teacherId: $e',
+        error: e,
+        stackTrace: st,
+      );
+    }
+
+    final subjectRates = await _fetchSubjectHourlyRates();
+    return _MetricsInputs(
+      teacherId: teacherId,
+      start: start,
+      end: end,
+      timesheetDocs: timesheetDocs,
+      shiftDocs: shiftDocs,
+      formDocs: formDocs,
+      subjectRates: subjectRates,
+    );
+  }
+
+  /// The figures for [shiftDocs], which is every class of the period or one
+  /// group of them. Timesheets and forms are matched to those classes.
+  static TeacherBasicMetrics _metricsForShifts(
+    _MetricsInputs inputs,
+    List<QueryDocumentSnapshot> shiftDocs,
+  ) {
+    final teacherId = inputs.teacherId;
+    final start = inputs.start;
+    final end = inputs.end;
+    final timesheetDocs = inputs.timesheetDocs;
+    final formDocs = inputs.formDocs;
+    final subjectRates = inputs.subjectRates;
+
+    final monthlyPay = computeMonthlyPayForTeacher(
+      shifts: shiftDocs.map((doc) => MapEntry(doc.id, _snapshotMap(doc))),
+      timesheets: timesheetDocs.map(_snapshotMap),
+      forms: formDocs.map(_snapshotMap),
+      subjectHourlyRatesByName: subjectRates,
+    );
+
+    final formMapsForLeave = <Map<String, dynamic>>[];
+    for (final d in formDocs) {
+      formMapsForLeave.add(_snapshotMap(d));
+    }
+    final leavePeriods = TeacherLeavePeriods.periodsForTeacherFromFormDocs(
+      formMapsForLeave,
+      teacherId,
+    );
+
+    final validShiftIds = shiftDocs.map((d) => d.id).toSet();
+    final validShiftIdSuffixes = <String>{};
+    for (final sid in validShiftIds) {
+      if (sid.length >= 8) {
+        validShiftIdSuffixes.add(sid.substring(sid.length - 8));
+      }
+    }
+    final timesheetMaps = <Map<String, dynamic>>[];
+    for (final d in timesheetDocs) {
+      timesheetMaps.add(_snapshotMap(d));
+    }
+    final proofFormIds = formResponseIdsWithTimesheetProof(timesheetMaps);
+
+    int scheduledClasses = shiftDocs.length;
+    int completedClasses = 0;
+    int missedClasses = 0;
+    int cancelledClasses = 0;
+    double hoursWorked = 0.0;
+    double payApproved = 0.0;
+    double payPaid = 0.0;
+    double payPending = 0.0;
+    int formsRequired = 0;
+    int lateClockIns = 0;
+
+    final calendarYm = _calendarYearMonthForRange(start, end);
+    final int formsSubmitted;
+    if (calendarYm != null) {
+      final monthFormDocs = <QueryDocumentSnapshot>[];
+      for (final d in formDocs) {
+        final ymField = _snapshotMap(d)['yearMonth']?.toString();
+        if (ymField == calendarYm) {
+          monthFormDocs.add(d);
+        }
+      }
+      final acceptance = TeachingFormAcceptanceForMonth.compute(
+        forms: monthFormDocs,
+        shifts: shiftDocs,
+        timesheets: timesheetDocs,
+        startDate: start,
+        endDate: end,
+        yearMonth: calendarYm,
+      );
+      formsSubmitted =
+          ReadinessFormKpi.submittedCountForAcceptedTeachingForms(
+        shifts: shiftDocs,
+        acceptedTeachingForms: acceptance.acceptedForms,
+        startDate: start,
+        endDate: end,
+      );
+    } else {
+      final linkedReadinessFormIds = <String>{};
+      for (final formDoc in formDocs) {
+        final data = _snapshotMap(formDoc);
+        if (!TeachingFormClassification.isTeachingFormData(data)) continue;
+        final submittedAt = data['submittedAt'] as Timestamp?;
+        if (submittedAt != null) {
+          final sd = submittedAt.toDate();
+          if (sd.isBefore(start) || sd.isAfter(end)) continue;
+        }
+        final shiftId = data['shiftId'] as String?;
+        final linkedByExact =
+            shiftId != null && validShiftIds.contains(shiftId);
+        final linkedBySuffix = shiftId != null &&
+            shiftId.length >= 8 &&
+            validShiftIdSuffixes.contains(shiftId.length > 8
+                ? shiftId.substring(shiftId.length - 8)
+                : shiftId);
+        if (!linkedByExact && !linkedBySuffix) continue;
+
+        if (TeachingFormClassification
+            .requiresTimesheetProofForTeachingAcceptance(data)) {
+          if (proofFormIds.contains(formDoc.id)) {
+            linkedReadinessFormIds.add(formDoc.id);
+            continue;
+          }
+          if (_formLinksToMissedShift(
+            shiftId,
+            shiftDocs,
+            start,
+            end,
+          )) {
+            linkedReadinessFormIds.add(formDoc.id);
+          }
+          continue;
+        }
+        linkedReadinessFormIds.add(formDoc.id);
+      }
+      formsSubmitted = linkedReadinessFormIds.length;
+    }
+
+    // Process shifts — completion must match [TeachingShift] Firestore `status.name`
+    for (final shiftDoc in shiftDocs) {
+      final shift = _snapshotMap(shiftDoc);
+      final sid = shiftDoc.id;
+      final status = shift['status'] as String?;
+      final startTs = shift['shift_start'] as Timestamp?;
+      final shiftStart = startTs?.toDate();
+
+      if (status == 'cancelled') {
+        cancelledClasses++;
+      } else if (status == 'missed' && shiftStart != null) {
+        if (leavePeriods.any((lp) =>
+            !shiftStart.isBefore(lp.start) && shiftStart.isBefore(lp.end))) {
+        } else {
+          missedClasses++;
+          formsRequired++;
+        }
+      } else if (status == 'completed' ||
+          status == 'fullyCompleted' ||
+          status == 'partiallyCompleted') {
+        completedClasses++;
+        formsRequired++;
+      }
+
+      final payRow = monthlyPay.rowsByShiftId[sid];
+
+      if (payRow != null) {
+        hoursWorked += payRow.workedHours;
+        payPaid += payRow.payPaid;
+        payApproved += payRow.payApproved;
+        payPending += payRow.payPending;
+      }
+
+      // Calculate late clock-ins
+      for (final ts in monthlyPay.timesheetsForShift(sid)) {
+        final clockIn =
+            (ts['clock_in_time'] ?? ts['clock_in_timestamp']) as Timestamp?;
+        final scheduledStartTs = shift['shift_start'] as Timestamp?;
+        if (clockIn != null &&
+            scheduledStartTs != null &&
+            clockIn.toDate().difference(scheduledStartTs.toDate()).inMinutes >
+                5) {
+          lateClockIns++;
+          break; // Count once per shift
+        }
+      }
+    }
+
+    return TeacherBasicMetrics(
+      scheduledClasses: scheduledClasses,
+      completedClasses: completedClasses,
+      missedClasses: missedClasses,
+      cancelledClasses: cancelledClasses,
+      hoursWorked: hoursWorked,
+      payApproved: payApproved,
+      payPaid: payPaid,
+      payPending: payPending,
+      formsSubmitted: formsSubmitted,
+      formsRequired: formsRequired,
+      lateClockIns: lateClockIns,
+    );
   }
 
   static Future<Map<String, double>> _fetchSubjectHourlyRates() async {

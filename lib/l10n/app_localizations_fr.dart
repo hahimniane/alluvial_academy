@@ -19838,4 +19838,43 @@ class AppLocalizationsFr extends AppLocalizations {
   String announcementsEnded(String date) {
     return 'Terminée le $date';
   }
+
+  @override
+  String get clockSectionTeaching => 'Enseignement';
+
+  @override
+  String get clockSectionLeadership => 'Direction';
+
+  @override
+  String get clockSectionTeachingHours => 'Heures d\'enseignement';
+
+  @override
+  String get clockSectionLeadershipHours => 'Heures de direction';
+
+  @override
+  String get clockSectionThisMonth => 'Ce mois-ci';
+
+  @override
+  String get clockSectionTeachingClockIn => 'Pointage enseignement';
+
+  @override
+  String get clockSectionLeadershipClockIn => 'Pointage direction';
+
+  @override
+  String get clockSectionNoClass => 'Aucun cours à pointer pour le moment.';
+
+  @override
+  String get clockSectionNoDuty =>
+      'Aucune mission de direction à pointer pour le moment.';
+
+  @override
+  String clockSectionClockOutFirst(String name) {
+    return 'Pointez d\'abord la sortie de « $name ».';
+  }
+
+  @override
+  String get clockSectionInProgress => 'En cours';
+
+  @override
+  String get clockSectionClockInNow => 'À pointer maintenant';
 }

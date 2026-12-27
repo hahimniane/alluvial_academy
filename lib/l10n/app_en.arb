@@ -8969,5 +8969,24 @@
         "type": "String"
       }
     }
-  }
+  },
+  "clockSectionTeaching": "Teaching",
+  "clockSectionLeadership": "Leadership",
+  "clockSectionTeachingHours": "Teaching hours",
+  "clockSectionLeadershipHours": "Leadership hours",
+  "clockSectionThisMonth": "This month",
+  "clockSectionTeachingClockIn": "Teaching clock-in",
+  "clockSectionLeadershipClockIn": "Leadership clock-in",
+  "clockSectionNoClass": "No class to clock into right now.",
+  "clockSectionNoDuty": "No leadership duty to clock into right now.",
+  "clockSectionClockOutFirst": "Clock out of \"{name}\" first.",
+  "@clockSectionClockOutFirst": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "clockSectionInProgress": "In progress",
+  "clockSectionClockInNow": "Clock in now"
 }

@@ -1,6 +1,11 @@
 const functions = require('firebase-functions');
 const { onCall } = require('firebase-functions/v2/https');
 const admin = require('firebase-admin');
+const { currentProjectId, globalOptionsFor } = require('./utils/deploy_options');
+
+// Set before any function is defined. Only the dev project gets an override.
+const projectWideOptions = globalOptionsFor(currentProjectId());
+if (projectWideOptions) functions.setGlobalOptions(projectWideOptions);
 
 const emailHandlers = require('./handlers/emails');
 const userHandlers = require('./handlers/users');
