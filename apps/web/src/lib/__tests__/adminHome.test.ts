@@ -229,6 +229,8 @@ const announcement = (patch: Partial<Announcement>): Announcement => ({
   createdAt: null,
   createdByName: "",
   status: "published",
+  reactionCounts: { like: 0, love: 0, dua: 0, celebrate: 0, clap: 0 },
+  replyCount: 0,
   ...patch,
 });
 

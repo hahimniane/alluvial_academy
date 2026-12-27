@@ -3,6 +3,7 @@
 import { Calendar, Megaphone, Pin, Plus, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useEscape } from "@/components/admin-submissions/ui";
+import { AnnouncementFeedbackAdmin } from "@/components/AnnouncementFeedback";
 import { dateLocale, tr } from "@/lib/i18n";
 import { ANNOUNCEMENT_BODY_MAX, ANNOUNCEMENT_ROLES, ANNOUNCEMENT_TITLE_MAX, type Announcement, type AnnouncementRole } from "@/lib/announcements";
 import {
@@ -180,6 +181,7 @@ function AnnouncementTile({ item, expanded, onToggle, onRemove, facts }: { item:
           </span>
         ))}
       </div>
+      <AnnouncementFeedbackAdmin item={item} />
     </li>
   );
 }

@@ -3,9 +3,20 @@
 import { onAuthStateChanged } from "firebase/auth";
 import { Megaphone, Pin, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { AnnouncementFeedback } from "@/components/AnnouncementFeedback";
 import { auth } from "@/lib/firebase";
-import { activeAnnouncements, nextUnseenPinned, type Announcement, type AnnouncementRole } from "@/lib/announcements";
-import { fetchAnnouncements, fetchSeenAnnouncementIds, markAnnouncementSeen } from "@/lib/announcementsData";
+import {
+  NO_FEEDBACK,
+  activeAnnouncements,
+  countsAfterReaction,
+  nextUnseenPinned,
+  type Announcement,
+  type AnnouncementRole,
+  type MyAnnouncementFeedback,
+  type ReactionCounts,
+  type ReactionKey,
+} from "@/lib/announcements";
+import { fetchAnnouncements, fetchMyAnnouncementFeedback, fetchSeenAnnouncementIds, markAnnouncementSeen, sendAnnouncementReaction } from "@/lib/announcementsData";
 import { dateLocale, useT } from "@/lib/i18n";
 
 type Load = { state: "loading" } | { state: "error" } | { state: "ready"; items: Announcement[] };
@@ -29,6 +40,10 @@ export function AnnouncementsCard({ role, className = "mt-5" }: { role: Announce
   const [reloadKey, setReloadKey] = useState(0);
   const [seen, setSeen] = useState<Set<string> | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // The reader's own reaction and replies, and totals changed on this page.
+  const [mine, setMine] = useState<Map<string, MyAnnouncementFeedback>>(new Map());
+  const [counts, setCounts] = useState<Map<string, ReactionCounts>>(new Map());
+  const [reacting, setReacting] = useState<Set<string>>(new Set());
 
   useEffect(() => onAuthStateChanged(auth, (user) => setUid(user?.uid ?? null)), []);
 
@@ -37,6 +52,12 @@ export function AnnouncementsCard({ role, className = "mt-5" }: { role: Announce
     let active = true;
     setLoad({ state: "loading" });
     setSeen(null);
+    setCounts(new Map());
+    fetchMyAnnouncementFeedback(uid)
+      .then((own) => {
+        if (active) setMine(own);
+      })
+      .catch(() => undefined);
     fetchAnnouncements(role)
       .then(async (items) => {
         if (!active) return;
@@ -60,6 +81,36 @@ export function AnnouncementsCard({ role, className = "mt-5" }: { role: Announce
     setSeen((current) => new Set([...(current ?? []), item.id]));
     if (uid) void markAnnouncementSeen(uid, item.id).catch(() => undefined);
   };
+
+  const react = (item: Announcement, key: ReactionKey) => {
+    if (reacting.has(item.id)) return;
+    const own = mine.get(item.id) ?? NO_FEEDBACK;
+    const before = counts.get(item.id) ?? item.reactionCounts;
+    const next = own.reaction === key ? null : key;
+    const busy = (on: boolean) =>
+      setReacting((current) => {
+        const copy = new Set(current);
+        if (on) copy.add(item.id);
+        else copy.delete(item.id);
+        return copy;
+      });
+    busy(true);
+    setMine((current) => new Map(current).set(item.id, { ...own, reaction: next }));
+    setCounts((current) => new Map(current).set(item.id, countsAfterReaction(before, own.reaction, next)));
+    sendAnnouncementReaction(item.id, next)
+      .catch(() => {
+        // Not saved: show what the server still has.
+        setMine((current) => new Map(current).set(item.id, { ...(current.get(item.id) ?? NO_FEEDBACK), reaction: own.reaction }));
+        setCounts((current) => new Map(current).set(item.id, before));
+      })
+      .finally(() => busy(false));
+  };
+
+  const updateReplies = (id: string, change: (replies: MyAnnouncementFeedback["replies"]) => MyAnnouncementFeedback["replies"]) =>
+    setMine((current) => {
+      const own = current.get(id) ?? NO_FEEDBACK;
+      return new Map(current).set(id, { ...own, replies: change(own.replies) });
+    });
 
   const toggle = (id: string) =>
     setExpanded((current) => {
@@ -114,6 +165,15 @@ export function AnnouncementsCard({ role, className = "mt-5" }: { role: Announce
                       {open ? t("Show less") : t("Show more")}
                     </button>
                   ) : null}
+                  <AnnouncementFeedback
+                    item={item}
+                    counts={counts.get(item.id) ?? item.reactionCounts}
+                    mine={mine.get(item.id) ?? NO_FEEDBACK}
+                    reacting={reacting.has(item.id)}
+                    onReact={(key) => react(item, key)}
+                    onReplySent={(reply) => updateReplies(item.id, (replies) => [...replies, reply])}
+                    onReplyDeleted={(replyId) => updateReplies(item.id, (replies) => replies.filter((reply) => reply.id !== replyId))}
+                  />
                 </li>
               );
             })}
