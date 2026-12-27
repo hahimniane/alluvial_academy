@@ -8,6 +8,7 @@ import { PersonPickerField, PersonSelectDialog, type PersonOption } from "@/comp
 import { TimezoneSelectorDialog } from "@/components/TimezoneSelectorDialog";
 import { formatTimezoneForDisplay } from "@/lib/timezones";
 import { loadTemplate, updateTemplateDays } from "@/lib/templates";
+import { skippedClashNote } from "@/lib/teacherClash";
 import {
   type ShiftDoc,
   type StaffMember,
@@ -167,6 +168,7 @@ export function ShiftSeriesEditDialog({
       return;
     }
     setSaving(true);
+    let skippedNote = "";
     try {
       if (changeDays && weekdays && shift.templateId) {
         if (weekdays.length === 0) {
@@ -174,12 +176,13 @@ export function ShiftSeriesEditDialog({
           setSaving(false);
           return;
         }
-        await updateTemplateDays(shift.templateId, weekdays, changeTime ? startStr : undefined, changeTime ? endStr : undefined);
+        const rebuilt = await updateTemplateDays(shift.templateId, weekdays, changeTime ? startStr : undefined, changeTime ? endStr : undefined);
+        skippedNote = skippedClashNote(rebuilt.skippedConflicts);
       }
       // A pure pattern change is done by the template write above — the
       // occurrence pass would have nothing to apply and would reject.
       if (onlyDays) {
-        onSaved("Days updated — upcoming classes rebuilt on the new pattern.");
+        onSaved(`Days updated — upcoming classes rebuilt on the new pattern.${skippedNote}`);
         return;
       }
       const result = await updateSeriesGuarded({
@@ -202,11 +205,11 @@ export function ShiftSeriesEditDialog({
       const n = result.updated;
       const base = `Updated ${n} shift${n === 1 ? "" : "s"}`;
       onSaved(
-        result.templateUpdated
+        (result.templateUpdated
           ? `${base} and the repeat pattern.`
           : result.templateSkippedReason
             ? `${base}. ${result.templateSkippedReason}`
-            : `${base}.`,
+            : `${base}.`) + skippedNote,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update the series.");

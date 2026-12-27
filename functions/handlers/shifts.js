@@ -1611,6 +1611,33 @@ function findClaimConflict(claimStartMs, claimEndMs, teacherShifts, excludeShift
 }
 
 /**
+ * Moving a whole series: the first class of the series that would land on
+ * another class of the same teacher, or null when every new time is free.
+ *
+ * The classes being moved are left out of the comparison (each of them is
+ * leaving its old time), and so are classes that already ended: a clash is
+ * only a clash with something the teacher still has to teach.
+ *
+ * @param {Array<{id: string, startMs: number, endMs: number}>} moved the
+ *   series' classes at their NEW times, in date order
+ * @param {Array<{id: string, startMs: number, endMs: number, status: string,
+ *   name: string}>} teacherShifts every class of the teacher
+ * @param {number} nowMs
+ * @return {?{movedId: string, startMs: number, endMs: number,
+ *   conflict: {id: string, name: string}}}
+ */
+function findSeriesMoveConflict(moved, teacherShifts, nowMs) {
+  const movedIds = new Set(moved.map((m) => m.id));
+  const others = teacherShifts.filter((s) =>
+    !movedIds.has(s.id) && Number.isFinite(s.endMs) && s.endMs > nowMs);
+  for (const m of moved) {
+    const conflict = findClaimConflict(m.startMs, m.endMs, others, m.id);
+    if (conflict) return {movedId: m.id, startMs: m.startMs, endMs: m.endMs, conflict};
+  }
+  return null;
+}
+
+/**
  * A stampede copy is the machine signature of the duplicate-clock-in bug: the
  * entry is still open and its clock-in is within a minute of the entry we
  * kept for the same teacher. Nothing a human does produces that shape (a real
@@ -2860,6 +2887,50 @@ const teacherRescheduleFutureShifts = onCall({cors: true, invoker: 'public'}, as
   const durationMinutes = resolvedWindow.durationMinutes;
   const updatedShiftWindows = [];
 
+  // The whole series must fit before any of it moves: one class is refused
+  // when it lands on another, and a series is that same move many times. A
+  // clash on a single date refuses the lot, so the teacher is never left with
+  // a series half at the old time and half at the new one.
+  {
+    const moved = [];
+    for (const doc of candidateShifts) {
+      const data = doc.data() || {};
+      const currentStart = toDate(data.shift_start || data.start_time);
+      const currentEnd = toDate(data.shift_end || data.end_time);
+      if (!currentStart || !currentEnd) continue;
+      const local = DateTime.fromJSDate(currentStart, {zone: resolvedWindow.timezone});
+      if (!local.isValid) continue;
+      const newStart = local.set({
+        hour: startTemplateLocal.hour,
+        minute: startTemplateLocal.minute,
+        second: 0,
+        millisecond: 0,
+      });
+      moved.push({
+        id: doc.id,
+        startMs: newStart.toMillis(),
+        endMs: newStart.plus({minutes: durationMinutes}).toMillis(),
+      });
+    }
+    const mine = shiftsSnapshot.docs.map((d) => {
+      const x = d.data() || {};
+      return {
+        id: d.id,
+        startMs: toDate(x.shift_start || x.start_time)?.getTime?.() ?? NaN,
+        endMs: toDate(x.shift_end || x.end_time)?.getTime?.() ?? NaN,
+        status: x.status || '',
+        name: x.custom_name || x.auto_generated_name || '',
+      };
+    });
+    const clash = findSeriesMoveConflict(moved, mine, Date.now());
+    if (clash) {
+      const day = DateTime.fromMillis(clash.startMs, {zone: resolvedWindow.timezone})
+        .toFormat('ccc, LLL d');
+      throw new functions.https.HttpsError('failed-precondition',
+        `You already have "${clash.conflict.name}" at that time on ${day} — pick a different time.`);
+    }
+  }
+
   let updatedCount = 0;
   for (let i = 0; i < candidateShifts.length; i += 250) {
     const chunk = candidateShifts.slice(i, i + 250);
@@ -3179,6 +3250,7 @@ module.exports = {
     partitionEntriesForPayment,
     isStampedeDuplicate,
     findClaimConflict,
+    findSeriesMoveConflict,
     _resolveRescheduleWindow,
     notifyTeachersOfPublishedShiftOffer,
     recordShiftTradeEvent,

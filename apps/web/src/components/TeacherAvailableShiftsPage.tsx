@@ -11,6 +11,8 @@ import { TeacherAccessPrompt, TeacherShell, openTeacherMobileMenu } from "@/comp
 import { dateLocale, tr } from "@/lib/i18n";
 import { canClaimShift, isLeadershipDuty, tradeSentence, type ShiftTrade } from "@/lib/shiftTrading";
 import { loadTeacherTrades } from "@/lib/shiftTradingClient";
+import { findOwnClash, ownClassOf, type OwnClass } from "@/lib/teacherClash";
+import { fetchTeacherShiftDocs } from "@/lib/teacherShiftQueries";
 
 type AccessState = "checking" | "signedOut" | "allowed" | "denied";
 type TeacherSummary = { displayName: string; firstName: string; initials: string };
@@ -67,6 +69,23 @@ async function loadOfferedShifts(uid: string) {
   return shifts.filter((shift) => !isLeadershipDuty(shift.category) && canClaimShift({ isPublished: true, status: "scheduled", start: shift.start, teacherId: shift.teacherId }, uid, now));
 }
 
+/** The teacher's own classes over the period classes are offered for, to compare offered times against. */
+async function loadOwnClasses(uid: string): Promise<OwnClass[]> {
+  const docs = await fetchTeacherShiftDocs(uid, { daysBack: 1, daysForward: 120, cap: 1000 });
+  return docs.map((entry) => ownClassOf(entry.id, entry.data() as Record<string, unknown>));
+}
+
+/** Why this offered class cannot be claimed: the teacher's own class at that time, or "" when it is free. */
+export function claimClashMessage(shift: OfferedShift, own: readonly OwnClass[]): string {
+  const clash = findOwnClash(own, shift.start, shift.end, shift.id);
+  if (!clash || !clash.start || !clash.end) return "";
+  return tr('You already have "{class}" during this class ({start} – {end}), so you can\'t claim it.', {
+    class: clash.title || tr("another class"),
+    start: formatTime(clash.start),
+    end: formatTime(clash.end),
+  });
+}
+
 export function claimErrorMessage(error: unknown) {
   const code = typeof error === "object" && error && "code" in error ? String((error as { code: unknown }).code) : "";
   const message = error instanceof Error ? error.message : "";
@@ -121,6 +140,7 @@ export function TeacherAvailableShiftsPage() {
   const [notice, setNotice] = useState("");
   // null until the record has been read (and when it cannot be).
   const [trades, setTrades] = useState<ShiftTrade[] | null>(null);
+  const [ownClasses, setOwnClasses] = useState<OwnClass[]>([]);
 
   const refresh = useCallback(async (uid: string) => {
     setLoading(true);
@@ -128,6 +148,9 @@ export function TeacherAvailableShiftsPage() {
     // The record is a side note to the list: when it cannot be read the page
     // keeps what it had and still shows the classes on offer.
     void loadTeacherTrades(uid).then(setTrades).catch(() => undefined);
+    // Without the teacher's own classes nothing is flagged here; the server
+    // still refuses a clashing claim.
+    void loadOwnClasses(uid).then(setOwnClasses).catch(() => undefined);
     try {
       setShifts(await loadOfferedShifts(uid));
     } catch {
@@ -168,8 +191,10 @@ export function TeacherAvailableShiftsPage() {
     };
   }, [refresh]);
 
+  const confirmingClash = confirming ? claimClashMessage(confirming, ownClasses) : "";
+
   const claim = async () => {
-    if (!confirming || !user) return;
+    if (!confirming || !user || confirmingClash) return;
     setClaiming(true);
     setClaimError("");
     try {
@@ -250,6 +275,9 @@ export function TeacherAvailableShiftsPage() {
                     {shift.offeredBy ? <p className="inline-flex items-center gap-2"><UserRound size={15} className="text-[#94A3B8]" />{tr("Offered by {name}", { name: shift.offeredBy })}</p> : null}
                     {shift.studentNames.length > 1 ? <p className="inline-flex items-center gap-2"><Users size={15} className="text-[#94A3B8]" />{tr("{count} students", { count: String(shift.studentNames.length) })}</p> : null}
                   </div>
+                  {claimClashMessage(shift, ownClasses) ? (
+                    <p className="mt-3 rounded-lg border border-[#FCD34D] bg-[#FFFBEB] px-3 py-2 text-xs font-semibold text-[#92400E]">{claimClashMessage(shift, ownClasses)}</p>
+                  ) : null}
                 </article>
               ))}
             </div>
@@ -294,10 +322,13 @@ export function TeacherAvailableShiftsPage() {
                   time: `${formatTime(confirming.start)} - ${formatTime(confirming.end)}`,
                 })}
               </p>
-              {claimError ? <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">{claimError}</p> : null}
+              {confirmingClash ? (
+                <p role="alert" className="mt-3 rounded-xl border border-[#FCD34D] bg-[#FFFBEB] px-3 py-2 text-sm font-semibold text-[#92400E]">{confirmingClash}</p>
+              ) : null}
+              {claimError && claimError !== confirmingClash ? <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">{claimError}</p> : null}
               <div className="mt-5 flex justify-end gap-3">
                 <button type="button" onClick={() => setConfirming(null)} className="rounded-xl px-4 py-2 text-sm font-bold text-[#64748B]">{tr("Cancel")}</button>
-                <button type="button" onClick={claim} disabled={claiming} className="rounded-xl bg-[#10B981] px-5 py-2 text-sm font-bold text-white disabled:bg-[#86EFAC]">
+                <button type="button" onClick={claim} disabled={claiming || confirmingClash !== ""} className="rounded-xl bg-[#10B981] px-5 py-2 text-sm font-bold text-white disabled:bg-[#86EFAC]">
                   {claiming ? tr("Claiming...") : tr("Claim Shift")}
                 </button>
               </div>
