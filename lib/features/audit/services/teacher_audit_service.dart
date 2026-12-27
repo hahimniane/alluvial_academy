@@ -771,7 +771,8 @@ class TeacherAuditService {
         cache.doubleBookedWith[shift.id] = clash;
         continue;
       }
-      cache.scheduled++;
+      // A paused class stays in the list as cancelled but was not due.
+      if (!isPausedClass(dataMap)) cache.scheduled++;
 
       final status = dataMap['status'] ?? 'scheduled';
       // Count both fully completed AND partially completed as completed
@@ -1415,7 +1416,8 @@ class TeacherAuditService {
       // **OPTIMIZATION: Early exit for out-of-range shifts**
       if (!_isDateInRange(start, startDate, endDate)) continue;
 
-      scheduled++;
+      // A paused class stays in the list as cancelled but was not due.
+      if (!isPausedClass(dataMap)) scheduled++;
 
       // **OPTIMIZATION: Extract all fields once (reduce map lookups)**
       final status = dataMap['status'] ?? 'scheduled';

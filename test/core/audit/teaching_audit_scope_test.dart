@@ -65,7 +65,8 @@ void main() {
         ]),
         timesheets: _Snapshot([
           _Doc('t-class', {'teacher_id': 'lead', 'shift_category': 'teaching'}),
-          _Doc('t-duty', {'teacher_id': 'lead', 'shift_category': 'leadership'}),
+          _Doc(
+              't-duty', {'teacher_id': 'lead', 'shift_category': 'leadership'}),
           _Doc('t-old', {'teacher_id': 'lead'}),
           _Doc('t-only-leader', {
             'teacher_id': 'leader-only',
@@ -82,6 +83,36 @@ void main() {
       expect(grouped.timesheetsByTeacher['lead']!.map((d) => d.id),
           ['t-class', 't-old']);
       expect(grouped.timesheetsByTeacher.containsKey('leader-only'), isFalse);
+    });
+  });
+
+  group('isPausedClass', () {
+    test('a class cancelled by a pause is paused', () {
+      expect(
+          isPausedClass(
+              {'status': 'cancelled', 'pre_pause_status': 'scheduled'}),
+          isTrue);
+      expect(
+          isPausedClass({'status': 'cancelled', 'pause_request_id': 'req_1'}),
+          isTrue);
+    });
+
+    test('an ordinary cancellation is not a pause', () {
+      expect(isPausedClass({'status': 'cancelled'}), isFalse);
+      expect(isPausedClass({'status': 'cancelled', 'pre_pause_status': '  '}),
+          isFalse);
+      expect(isPausedClass({'status': 'cancelled', 'pre_pause_status': null}),
+          isFalse);
+    });
+
+    test('a class put back on the schedule is no longer paused', () {
+      expect(isPausedClass({'status': 'scheduled'}), isFalse);
+      expect(
+          isPausedClass(
+              {'status': 'scheduled', 'pause_request_id': 'left_over'}),
+          isFalse);
+      expect(isPausedClass({'status': 'missed'}), isFalse);
+      expect(isPausedClass(null), isFalse);
     });
   });
 }
