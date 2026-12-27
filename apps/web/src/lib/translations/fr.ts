@@ -1285,6 +1285,8 @@ export const FR: Record<string, string> = {
   'You already have "{class}" at that time ({start} – {end}). Pick a different time.': "Vous avez déjà « {class} » à cette heure-là ({start} – {end}). Choisissez une autre heure.",
   'You already have "{class}" during this class ({start} – {end}), so you can\'t claim it.': "Vous avez déjà « {class} » pendant ce cours ({start} – {end}), vous ne pouvez donc pas le prendre.",
   "another class": "un autre cours",
+  "You have a class then": "Vous avez un cours à cette heure-là",
+  'You already have "{class}" on {day} ({start} – {end}), which overlaps {slot}.': "Vous avez déjà « {class} » le {day} ({start} – {end}), ce qui chevauche {slot}.",
   "Pick a date and a start time.": "Choisissez une date et une heure de début.",
   "Could not submit this request.": "Impossible d'envoyer cette demande.",
   "Submit Request": "Envoyer la demande",
