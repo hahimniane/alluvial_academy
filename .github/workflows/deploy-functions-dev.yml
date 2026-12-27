@@ -34,7 +34,7 @@ jobs:
     name: Deploy Functions to alluwal-dev
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45   # one pass takes about 11 minutes; allow for retries
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -59,11 +59,44 @@ jobs:
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_ALLUWAL_DEV }}
 
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
       - name: Install Firebase CLI
         run: npm install -g firebase-tools@latest
 
+      # A full deploy updates every function at once, and a call or two can be
+      # lost to API rate limits (for example "Failed to get the IAM Policy on
+      # the Service"). Functions that already deployed are skipped on the next
+      # pass ("Skipped (No changes detected)"), so a retry only finishes what
+      # the pass before it could not.
+      #
+      # A function whose first deploy failed stays behind in a FAILED state. If
+      # it is a trigger, the next pass refuses to touch it ("Changing from an
+      # HTTPS function to a background triggered function is not allowed") and
+      # stops before deploying anything. Such a function has never served, so
+      # it is removed before each pass and the deploy creates it again.
       - name: Deploy to alluwal-dev
-        run: firebase deploy --only functions --project alluwal-dev --non-interactive --force
+        run: |
+          clear_failed() {
+            failed=$(gcloud functions list --project alluwal-dev --regions us-central1 --v2 --filter="state=FAILED" --format="value(name.basename())") || {
+              echo "::warning::Could not list functions in a failed state."
+              return 0
+            }
+            for fn in $failed; do
+              echo "Removing function left in a failed state: $fn"
+              gcloud functions delete "$fn" --gen2 --region us-central1 --project alluwal-dev --quiet || echo "::warning::Could not remove $fn."
+            done
+          }
+          for attempt in 1 2 3; do
+            clear_failed
+            if firebase deploy --only functions --project alluwal-dev --non-interactive --force; then
+              exit 0
+            fi
+            echo "::warning::Deploy pass $attempt did not finish."
+            if [ "$attempt" -lt 3 ]; then sleep 60; fi
+          done
+          exit 1
 
       - name: Report
         if: always()
