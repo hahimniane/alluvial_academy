@@ -12,7 +12,8 @@ import 'package:alluwalacademyadmin/core/utils/app_logger.dart';
 
 import 'clock_sections.dart';
 
-export 'clock_section_entries.dart' show clockEntryFromTimesheet;
+export 'clock_section_entries.dart'
+    show clockEntryFromTimesheet, shiftIdsWithOpenClockIn;
 export 'clock_sections.dart';
 
 /// What the time clock reads in one go: the session that is still open, if

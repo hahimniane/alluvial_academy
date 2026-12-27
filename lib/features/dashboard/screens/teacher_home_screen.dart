@@ -104,6 +104,10 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
   /// Every clock-in of the person, from the live timesheet listener.
   List<ClockEntry> _clockEntries = const [];
 
+  /// The classes and duties with a clock-in still open, from that same
+  /// listener. Null until it has answered once.
+  Set<String>? _openClockInShiftIds;
+
   // Pending forms count and details
   int _pendingFormsCount = 0;
   List<Map<String, dynamic>> _pendingFormShifts =
@@ -232,9 +236,9 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
       // The leadership hours are added up from these same clock-ins, so
       // they cost no extra read.
       setState(() {
-        _clockEntries = snapshot.docs
-            .map((doc) => clockEntryFromTimesheet(doc.data()))
-            .toList();
+        final documents = [for (final doc in snapshot.docs) doc.data()];
+        _clockEntries = documents.map(clockEntryFromTimesheet).toList();
+        _openClockInShiftIds = shiftIdsWithOpenClockIn(documents);
       });
 
       // Reload stats when timesheets change
@@ -495,7 +499,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
       final now = DateTime.now();
       // Monday 00:00, the same week the time clock uses.
       final startOfWeekDate = clockWeekStart(now);
-      final endOfWeekDate = startOfWeekDate.add(const Duration(days: 7));
+      final endOfWeekDate = clockWeekEnd(now);
 
       // Start of month
       final startOfMonth = DateTime(now.year, now.month, 1, 0, 0, 0);
@@ -2479,12 +2483,21 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
 
   /// The session running in the other section (Teaching or Leadership) than
   /// [shift], if any. It has to be clocked out before [shift] can start.
+  ///
+  /// [_clockedInShift] comes from the class document, which can be left
+  /// marked as running. So a class or duty whose end time has passed never
+  /// holds the other section up, and neither does one with no clock-in still
+  /// open among the person's timesheets.
   TeachingShift? _sessionOfOtherSection(TeachingShift shift) {
     final running = _clockedInShift;
     if (running == null || running.id == shift.id) return null;
-    final sameSection = ShiftTimesheetService.sectionOfShift(running) ==
-        ShiftTimesheetService.sectionOfShift(shift);
-    return sameSection ? null : running;
+    final blocks = clockSessionBlocks(
+      running: ShiftTimesheetService.clockShiftOf(running),
+      section: ShiftTimesheetService.sectionOfShift(shift),
+      now: DateTime.now(),
+      stillOpen: _openClockInShiftIds?.contains(running.id),
+    );
+    return blocks ? running : null;
   }
 
   /// The clock-in button, switched off while [running] is still open.
@@ -2893,6 +2906,8 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
 
             // Update active shift
             _clockedInShift = updatedShift;
+            final open = _openClockInShiftIds;
+            if (open != null) _openClockInShiftIds = {...open, shift.id};
 
             // Remove from upcoming shifts (since it's now active)
             _upcomingShifts.removeWhere((s) => s.id == shift.id);

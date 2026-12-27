@@ -191,6 +191,26 @@ class ClockShift {
   final ClockSection section;
 }
 
+/// Whether the session shown as open on [running] keeps a class or duty of
+/// [section] from being clocked into. One session runs at a time.
+///
+/// Only a session of the other section does, and only while its own class or
+/// duty is not over: one whose end time has passed can never hold the other
+/// section up, however it was left. [stillOpen] says whether a clock-in is
+/// really still open for it, for a caller that knows: a class left marked as
+/// running with no open clock-in holds nothing up either. Leave it null when
+/// that is not known.
+bool clockSessionBlocks({
+  required ClockShift running,
+  required ClockSection section,
+  required DateTime now,
+  bool? stillOpen,
+}) {
+  if (running.section == section) return false;
+  if (now.isAfter(running.end)) return false;
+  return stillOpen ?? true;
+}
+
 /// Clock-in opens one minute before the start and closes at the end, both
 /// included.
 bool clockInWindowIsOpen({

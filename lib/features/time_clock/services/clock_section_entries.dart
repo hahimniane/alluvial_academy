@@ -49,6 +49,18 @@ ClockEntry clockEntryFromTimesheet(Map<String, dynamic> data) {
   );
 }
 
+/// The classes and duties that have a clock-in still open, by id, read from
+/// the person's `timesheet_entries` documents.
+Set<String> shiftIdsWithOpenClockIn(Iterable<Map<String, dynamic>> documents) {
+  final ids = <String>{};
+  for (final data in documents) {
+    if (!clockEntryFromTimesheet(data).running) continue;
+    final id = (data['shift_id'] ?? '').toString().trim();
+    if (id.isNotEmpty) ids.add(id);
+  }
+  return ids;
+}
+
 /// The same reading for a row of the timesheet list. A row loaded from
 /// Firestore carries its document; a row typed by hand only has its texts.
 ClockEntry clockEntryOfTimesheetRow(TimesheetEntry row) {

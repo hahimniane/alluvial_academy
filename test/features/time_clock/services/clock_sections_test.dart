@@ -80,6 +80,114 @@ void main() {
       expect(clockMonthEnd(_now), DateTime(2026, 11));
       expect(clockMonthEnd(DateTime(2026, 12, 31, 23)), DateTime(2027));
     });
+
+    test('the week ends on the next Monday at midnight, every day of the year',
+        () {
+      // Seven calendar days, not 168 hours: in a week where the clocks change
+      // the two differ by an hour, and the week still ends at midnight.
+      for (var day = 0; day < 366; day++) {
+        final at = DateTime(2026, 1, 1 + day, 15, 30);
+        final start = clockWeekStart(at);
+        final end = clockWeekEnd(at);
+
+        expect(end, DateTime(start.year, start.month, start.day + 7));
+        expect(end.weekday, DateTime.monday);
+        expect([end.hour, end.minute, end.second], [0, 0, 0]);
+        expect(at.isBefore(end) && !at.isBefore(start), isTrue);
+        // An ordinary week is exactly 168 hours long.
+        expect(end.difference(start).inHours, anyOf(167, 168, 169));
+      }
+    });
+  });
+
+  group('clockSessionBlocks', () {
+    // A leadership duty from 9:30 to 10:30; it is 10:00.
+    final duty =
+        _shift('duty', ClockSection.leadership, DateTime(2026, 10, 14, 9, 30));
+
+    test('a session of the other section holds a clock-in up', () {
+      expect(
+        clockSessionBlocks(
+          running: duty,
+          section: ClockSection.teaching,
+          now: _now,
+        ),
+        isTrue,
+      );
+      expect(
+        clockSessionBlocks(
+          running: _shift(
+              'class', ClockSection.teaching, DateTime(2026, 10, 14, 9, 30)),
+          section: ClockSection.leadership,
+          now: _now,
+        ),
+        isTrue,
+      );
+    });
+
+    test('a session of the same section does not', () {
+      expect(
+        clockSessionBlocks(
+          running: duty,
+          section: ClockSection.leadership,
+          now: _now,
+        ),
+        isFalse,
+      );
+    });
+
+    test('a duty that is over never holds a class up', () {
+      expect(
+        clockSessionBlocks(
+          running: duty,
+          section: ClockSection.teaching,
+          now: DateTime(2026, 10, 14, 10, 30, 1),
+        ),
+        isFalse,
+      );
+      // Left marked as running for days.
+      expect(
+        clockSessionBlocks(
+          running: duty,
+          section: ClockSection.teaching,
+          now: DateTime(2026, 10, 17, 8),
+          stillOpen: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('it still holds at the very end of its time', () {
+      expect(
+        clockSessionBlocks(
+          running: duty,
+          section: ClockSection.teaching,
+          now: DateTime(2026, 10, 14, 10, 30),
+        ),
+        isTrue,
+      );
+    });
+
+    test('a duty marked as running with no open clock-in holds nothing up', () {
+      expect(
+        clockSessionBlocks(
+          running: duty,
+          section: ClockSection.teaching,
+          now: _now,
+          stillOpen: false,
+        ),
+        isFalse,
+      );
+      expect(
+        clockSessionBlocks(
+          running: duty,
+          section: ClockSection.teaching,
+          now: _now,
+          stillOpen: true,
+        ),
+        isTrue,
+      );
+    });
   });
 
   group('sumClockSectionHours', () {

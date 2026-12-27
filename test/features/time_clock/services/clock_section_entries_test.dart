@@ -100,6 +100,57 @@ void main() {
     });
   });
 
+  group('shiftIdsWithOpenClockIn', () {
+    final clockIn = Timestamp.fromDate(DateTime(2026, 10, 13, 9));
+
+    test('names the classes whose clock-in is still open', () {
+      final ids = shiftIdsWithOpenClockIn([
+        // Open: no end yet.
+        {'shift_id': 'duty-1', 'clock_in_timestamp': clockIn, 'end_time': ''},
+        {'shift_id': 'class-2', 'clock_in_timestamp': clockIn},
+        // Closed.
+        {
+          'shift_id': 'class-3',
+          'clock_in_timestamp': clockIn,
+          'end_time': '10:00 AM',
+        },
+        {
+          'shift_id': 'class-4',
+          'clock_in_timestamp': clockIn,
+          'end_time': '',
+          'clock_out_timestamp': Timestamp.fromDate(DateTime(2026, 10, 13, 10)),
+        },
+      ]);
+
+      expect(ids, {'duty-1', 'class-2'});
+    });
+
+    test('a class left as running with every clock-in closed is not there', () {
+      final ids = shiftIdsWithOpenClockIn([
+        {
+          'shift_id': 'duty-1',
+          'clock_in_timestamp': clockIn,
+          'end_time': '10:00 AM',
+          'effective_end_timestamp':
+              Timestamp.fromDate(DateTime(2026, 10, 13, 10)),
+        },
+      ]);
+
+      expect(ids, isEmpty);
+    });
+
+    test('an open clock-in with no class is skipped', () {
+      expect(
+        shiftIdsWithOpenClockIn([
+          {'clock_in_timestamp': clockIn, 'end_time': ''},
+          {'shift_id': '  ', 'clock_in_timestamp': clockIn, 'end_time': ''},
+        ]),
+        isEmpty,
+      );
+      expect(shiftIdsWithOpenClockIn(const []), isEmpty);
+    });
+  });
+
   group('timesheet rows', () {
     test('a row knows its section from its document', () {
       expect(_row('Oct 13, 2026').clockSection, ClockSection.teaching);
