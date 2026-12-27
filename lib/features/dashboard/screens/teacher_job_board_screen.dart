@@ -1187,15 +1187,21 @@ class _TeacherAvailabilityResponseDialogState
             children: slots.map((slot) {
               final rank = _rankedSlots.indexOf(slot);
               final picked = rank >= 0;
+              final clashing = clashes[slot] != null;
               return InkWell(
                 onTap: () => _toggleSlot(slot),
                 borderRadius: BorderRadius.circular(8),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                   decoration: BoxDecoration(
-                    color: picked ? const Color(0xffD1FAE5) : Colors.white,
+                    color: clashing
+                        ? (picked ? const Color(0xffFEF3C7) : const Color(0xffFFFBEB))
+                        : (picked ? const Color(0xffD1FAE5) : Colors.white),
                     border: Border.all(
-                        color: picked ? const Color(0xff10B981) : const Color(0xffE2E8F0), width: 1.5),
+                        color: clashing
+                            ? (picked ? const Color(0xffF59E0B) : const Color(0xffFCD34D))
+                            : (picked ? const Color(0xff10B981) : const Color(0xffE2E8F0)),
+                        width: 1.5),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Row(
