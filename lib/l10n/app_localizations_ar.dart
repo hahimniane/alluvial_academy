@@ -18463,6 +18463,15 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get jobSlotClashChip => 'لديك حصة في هذا الوقت';
+
+  @override
+  String jobSlotClashNotice(
+      String className, String day, String start, String end, String slot) {
+    return 'لديك بالفعل «$className» يوم $day ($start – $end)، وهو يتداخل مع $slot.';
+  }
+
+  @override
   String get submitRequest => 'إرسال الطلب';
 
   @override

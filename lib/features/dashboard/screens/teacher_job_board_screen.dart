@@ -13,6 +13,7 @@ import '../../../features/dashboard/services/job_board_service.dart';
 import 'package:alluwalacademyadmin/features/shift_management/services/shift_service.dart';
 import '../../../core/services/timezone_service.dart';
 import '../../../core/utils/timezone_utils.dart';
+import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/firebase_error_message.dart';
 import 'package:alluwalacademyadmin/l10n/app_localizations.dart';
 
@@ -266,7 +267,10 @@ class _JobCardState extends State<_JobCard> {
     if (currentUser == null) return;
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (_) => _TeacherAvailabilityResponseDialog(job: widget.job),
+      builder: (_) => _TeacherAvailabilityResponseDialog(
+        job: widget.job,
+        teacherTimezone: _teacherTimezone,
+      ),
     );
     if (result == null) return;
 
@@ -952,10 +956,28 @@ class _JobCardState extends State<_JobCard> {
   }
 }
 
+@visibleForTesting
+Widget availabilityResponseDialogForTesting({
+  required JobOpportunity job,
+  required String teacherTimezone,
+  required Future<List<TeachingShift>> Function() loadClasses,
+}) =>
+    _TeacherAvailabilityResponseDialog(
+      job: job,
+      teacherTimezone: teacherTimezone,
+      loadClasses: loadClasses,
+    );
+
 class _TeacherAvailabilityResponseDialog extends StatefulWidget {
   final JobOpportunity job;
+  final String? teacherTimezone;
+  final Future<List<TeachingShift>> Function()? loadClasses;
 
-  const _TeacherAvailabilityResponseDialog({required this.job});
+  const _TeacherAvailabilityResponseDialog({
+    required this.job,
+    this.teacherTimezone,
+    this.loadClasses,
+  });
 
   @override
   State<_TeacherAvailabilityResponseDialog> createState() =>
@@ -969,6 +991,92 @@ class _TeacherAvailabilityResponseDialogState
 
   /// Tap order is the order sent to admin; the list below can reorder it.
   final List<String> _rankedSlots = [];
+
+  /// The teacher's own classes, to warn about slots that land on one.
+  List<TeachingShift> _classes = const [];
+  String _teacherTimezone = 'UTC';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadClasses();
+  }
+
+  Future<void> _loadClasses() async {
+    try {
+      final timezone = widget.teacherTimezone ??
+          await TimezoneService.getCurrentUserTimezone();
+      final classes = await (widget.loadClasses ?? _ownClasses)();
+      if (!mounted) return;
+      setState(() {
+        _teacherTimezone = timezone;
+        _classes = classes;
+      });
+    } catch (e) {
+      AppLogger.error('Error loading classes for the clash warning: $e');
+    }
+  }
+
+  Future<List<TeachingShift>> _ownClasses() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return const [];
+    final now = DateTime.now();
+    return ShiftService.getTeacherClasses(
+      teacherId: uid,
+      from: now.subtract(const Duration(days: 1)),
+      to: now.add(const Duration(days: 15)),
+    );
+  }
+
+  TeachingShift? _clashFor(String slot) {
+    final scheduleZone = widget.job.scheduleTimezoneRef ?? '';
+    final familyZone =
+        scheduleZone.isNotEmpty ? scheduleZone : widget.job.timeZone;
+    return findWeeklySlotClash(
+      shifts: _classes,
+      days: widget.job.days,
+      slot: slot,
+      timeZone: familyZone.isNotEmpty ? familyZone : 'UTC',
+      now: DateTime.now(),
+    );
+  }
+
+  Widget _buildClashNotice(String slot, TeachingShift clash) {
+    final l10n = AppLocalizations.of(context)!;
+    final start = TimezoneUtils.convertToTimezone(
+        clash.shiftStart, _teacherTimezone);
+    final end =
+        TimezoneUtils.convertToTimezone(clash.shiftEnd, _teacherTimezone);
+    final time = DateFormat('h:mm a', 'en_US');
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFFDE68A)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.error_outline, color: Color(0xFFD97706), size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              l10n.jobSlotClashNotice(
+                clash.displayName,
+                DateFormat('EEEE', l10n.localeName).format(start),
+                time.format(start),
+                time.format(end),
+                slot,
+              ),
+              style: GoogleFonts.inter(
+                  fontSize: 12, color: const Color(0xFF92400E)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -1018,6 +1126,7 @@ class _TeacherAvailabilityResponseDialogState
     final minutes = widget.job.effectiveSessionMinutes;
     final slots = slotsFor(block, minutes);
     final needed = widget.job.sessionsPerWeek ?? 0;
+    final clashes = {for (final slot in slots) slot: _clashFor(slot)};
 
     if (block == null || slots.isEmpty) {
       return Container(
@@ -1078,15 +1187,21 @@ class _TeacherAvailabilityResponseDialogState
             children: slots.map((slot) {
               final rank = _rankedSlots.indexOf(slot);
               final picked = rank >= 0;
+              final clashing = clashes[slot] != null;
               return InkWell(
                 onTap: () => _toggleSlot(slot),
                 borderRadius: BorderRadius.circular(8),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                   decoration: BoxDecoration(
-                    color: picked ? const Color(0xffD1FAE5) : Colors.white,
+                    color: clashing
+                        ? (picked ? const Color(0xffFEF3C7) : const Color(0xffFFFBEB))
+                        : (picked ? const Color(0xffD1FAE5) : Colors.white),
                     border: Border.all(
-                        color: picked ? const Color(0xff10B981) : const Color(0xffE2E8F0), width: 1.5),
+                        color: clashing
+                            ? (picked ? const Color(0xffF59E0B) : const Color(0xffFCD34D))
+                            : (picked ? const Color(0xff10B981) : const Color(0xffE2E8F0)),
+                        width: 1.5),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Row(
@@ -1105,17 +1220,32 @@ class _TeacherAvailabilityResponseDialogState
                         ),
                         const SizedBox(width: 6),
                       ],
-                      Text(slot,
-                          style: GoogleFonts.inter(
-                              fontSize: 12,
-                              fontWeight: picked ? FontWeight.w700 : FontWeight.w500,
-                              color: picked ? const Color(0xff065F46) : const Color(0xff475569))),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(slot,
+                              style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  fontWeight: picked ? FontWeight.w700 : FontWeight.w500,
+                                  color: picked ? const Color(0xff065F46) : const Color(0xff475569))),
+                          if (clashes[slot] != null)
+                            Text(AppLocalizations.of(context)!.jobSlotClashChip,
+                                style: GoogleFonts.inter(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                    color: const Color(0xffB45309))),
+                        ],
+                      ),
                     ],
                   ),
                 ),
               );
             }).toList(),
           ),
+          for (final slot in _rankedSlots)
+            if (clashes[slot] != null)
+              _buildClashNotice(slot, clashes[slot]!),
           if (_rankedSlots.isEmpty) ...[
             const SizedBox(height: 8),
             Text(

@@ -19,6 +19,9 @@ import 'package:alluwalacademyadmin/core/utils/shift_session_aggregator.dart';
 
 import 'package:alluwalacademyadmin/core/utils/app_logger.dart';
 
+/// Other features reach the slot rule through the service they already use.
+export 'shift_clash.dart' show findWeeklySlotClash;
+
 class BulkShiftConflict {
   final String shiftId;
   final DateTime proposedStart;
@@ -1477,13 +1480,29 @@ class ShiftService {
     final rangeStart = startOfDay.subtract(const Duration(days: 1));
     final rangeEnd = startOfDay.add(const Duration(days: 2));
 
+    return findClashingShift(
+      shifts: await getTeacherClasses(
+          teacherId: teacherId, from: rangeStart, to: rangeEnd),
+      start: start,
+      end: end,
+      excludeShiftId: excludeShiftId,
+    );
+  }
+
+  /// The teacher's own classes starting from [from] up to (not including) [to].
+  /// Deleted ones are left out; cancelled ones are not.
+  static Future<List<TeachingShift>> getTeacherClasses({
+    required String teacherId,
+    required DateTime from,
+    required DateTime to,
+  }) async {
     List<QueryDocumentSnapshot> docs;
     try {
       final snapshot = await _shiftsCollection
           .where('teacher_id', isEqualTo: teacherId)
           .where('shift_start',
-              isGreaterThanOrEqualTo: Timestamp.fromDate(rangeStart))
-          .where('shift_start', isLessThan: Timestamp.fromDate(rangeEnd))
+              isGreaterThanOrEqualTo: Timestamp.fromDate(from))
+          .where('shift_start', isLessThan: Timestamp.fromDate(to))
           .get();
       docs = snapshot.docs;
     } on FirebaseException catch (firestoreError) {
@@ -1507,12 +1526,7 @@ class ShiftService {
         AppLogger.error('Error parsing shift document ${doc.id}: $e');
       }
     }
-    return findClashingShift(
-      shifts: shifts,
-      start: start,
-      end: end,
-      excludeShiftId: excludeShiftId,
-    );
+    return shifts;
   }
 
   /// Create a new teaching shift.
