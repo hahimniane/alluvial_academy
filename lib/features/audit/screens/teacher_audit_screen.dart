@@ -11,6 +11,7 @@ import '../../../core/utils/export_helpers.dart';
 import 'package:alluwalacademyadmin/l10n/app_localizations.dart';
 import 'package:alluwalacademyadmin/core/utils/app_logger.dart';
 import 'package:alluwalacademyadmin/core/utils/shift_session_aggregator.dart';
+import 'package:alluwalacademyadmin/core/audit/double_booked_classes.dart';
 
 /// Teacher's personal audit dashboard
 /// Shows their performance metrics, details by class, and improvement areas
@@ -853,7 +854,7 @@ class _TeacherAuditScreenState extends State<TeacherAuditScreen>
             borderRadius: BorderRadius.circular(12),
           ),
           child: Text(
-            status.toUpperCase(),
+            auditClassStatusLabel(status).toUpperCase(),
             style: GoogleFonts.inter(
               fontSize: 11,
               fontWeight: FontWeight.w600,
@@ -869,7 +870,8 @@ class _TeacherAuditScreenState extends State<TeacherAuditScreen>
               children: [
                 _buildDetailRow('Shift ID', shift['id'] ?? 'N/A'),
                 _buildDetailRow('Duration', duration),
-                _buildDetailRow('Status', '$status ${statusInfo.emoji}'),
+                _buildDetailRow('Status',
+                    '${auditClassStatusLabel(status)} ${statusInfo.emoji}'),
                 if (startDate != null)
                   _buildDetailRow('Start',
                       DateFormat('MMM d, yyyy h:mm a').format(startDate)),
@@ -1367,6 +1369,8 @@ class _TeacherAuditScreenState extends State<TeacherAuditScreen>
         return (emoji: '⚠️', color: const Color(0xffF59E0B));
       case 'missed':
         return (emoji: '❌', color: const Color(0xffEF4444));
+      case kAuditStatusDoubleBooked:
+        return (emoji: '🔁', color: const Color(0xff64748B));
       case 'cancelled':
         return (emoji: '🚫', color: const Color(0xff6B7280));
       case 'active':

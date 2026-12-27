@@ -6,6 +6,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  AUDIT_STATUS_DOUBLE_BOOKED,
+  isDoubleBookedStatus,
   buildClassLogRows,
   computeSession,
   computeTotalsFromRows,
@@ -243,4 +245,23 @@ test("class log helpers", () => {
   assert.equal(hoursToHms(1.5), "01:30:00");
   assert.equal(studentsForShift(audit().detailedShifts, "s2"), "Kid A");
   assert.equal(studentsForShift(audit().detailedShifts, "zz"), "—");
+});
+
+test("a double-booked class stays in the class log and is not read as missed", () => {
+  const rows = buildClassLogRows({
+    detailedShifts: [
+      { id: "held", start: ts("2026-11-11T20:00:00Z"), end: ts("2026-11-11T21:00:00Z"), duration: 1, status: "fullyCompleted", hourlyRate: 4 },
+      { id: "copy", start: ts("2026-11-11T20:00:00Z"), end: ts("2026-11-11T21:00:00Z"), duration: 1, status: AUDIT_STATUS_DOUBLE_BOOKED, doubleBookedWith: "held", hourlyRate: 4 },
+      // A class with no pay and no absence is still left out, as before.
+      { id: "quiet", start: ts("2026-11-12T20:00:00Z"), end: ts("2026-11-12T21:00:00Z"), duration: 1, status: "scheduled", hourlyRate: 4 },
+    ],
+    detailedTimesheets: [{ shift_id: "held", ...seg("2026-11-11T20:00:00Z", "2026-11-11T21:00:00Z") }],
+    detailedForms: [],
+    paymentSummary: null,
+  });
+  assert.deepEqual(rows.map((r) => r.shiftId).sort(), ["copy", "held"]);
+  const copy = rows.find((r) => r.shiftId === "copy")!;
+  assert.equal(isDoubleBookedStatus(copy.statusRaw), true);
+  assert.equal(copy.statusRaw.toLowerCase().includes("missed"), false);
+  assert.equal(copy.finalPayment, 0);
 });

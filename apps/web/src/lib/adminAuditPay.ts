@@ -575,11 +575,20 @@ export type AuditPayInput = {
   paymentSummary: PaymentSummary | null;
 };
 
+/**
+ * The audit's own label for a class that shared its hour with another class
+ * of the same teacher (lib/core/audit/double_booked_classes.dart). Listed, but
+ * neither scheduled nor missed.
+ */
+export const AUDIT_STATUS_DOUBLE_BOOKED = "doubleBooked";
+export const isDoubleBookedStatus = (status: unknown): boolean => status === AUDIT_STATUS_DOUBLE_BOOKED;
+
 function shouldHideRowWithNoPaidActivity(row: ClassLogRow): boolean {
   const eps = 1e-6;
   const s = row.statusRaw.toLowerCase();
   if (s.includes("miss")) return false;
   if (s.includes("cancel")) return false;
+  if (isDoubleBookedStatus(row.statusRaw)) return false;
   if (Math.abs(row.finalPayment) > eps) return false;
   if (row.workedHours > eps) return false;
   if (row.formHours > eps) return false;

@@ -13,6 +13,7 @@ export type FlutterAction =
   | { type: "close" }
   | { type: "generateTeachers"; yearMonth: string }
   | { type: "generateLeaders"; yearMonth: string }
+  | { type: "refreshTeachers"; yearMonth: string; teacherIds: string[] }
   | { type: "exportExcel"; auditIds: string[]; months: string[]; allTime: boolean; yearMonth: string }
   | { type: "reviewMode"; auditIds: string[]; months: string[]; allTime: boolean }
   | { type: "review"; auditId: string }

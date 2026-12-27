@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, ClipboardCheck, Gavel, MessageSquare, Share2, SquareArrowOutUpRight, X } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { getLocale } from "@/lib/localeStore";
 import { tr } from "@/lib/i18n";
 import { auditDetailedMessage, dateTimeLabel, pendingMakeupAdminDecisionsCount, type TeacherAudit } from "@/lib/adminAudit";
@@ -10,11 +10,14 @@ import {
   classLogGrossPay,
   fixed,
   hoursToHms,
+  isDoubleBookedStatus,
   payFigures,
   shiftClockRaw,
   studentsForShift,
   type ClassLogRow,
 } from "@/lib/adminAuditPay";
+import { loadMissedClassPresence } from "@/lib/adminAuditData";
+import { MIN_PRESENCE_MINUTES, taughtWithoutClockIn, type ClassPresence } from "@/lib/auditPresence";
 import { askFlutter } from "./bridge";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -216,6 +219,12 @@ function ClassLog({ audit }: { audit: TeacherAudit }) {
   const [group, setGroup] = useState<"ops" | "tp" | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const rows = useMemo(() => buildClassLogRows(audit), [audit]);
+  const presence = useMissedClassPresence(audit, rows);
+  const taughtUnclocked = rows.filter((r) => {
+    const p = presence[r.shiftId];
+    return p !== undefined && taughtWithoutClockIn(p, r.scheduledHours);
+  });
+  const doubleBooked = rows.filter((r) => isDoubleBookedStatus(r.statusRaw)).length;
   if (audit.detailedShifts.length === 0) return <p className="p-10 text-center text-sm text-[#64748B]">{tr("No Classes Found")}</p>;
   const columns = group === null ? COLUMNS.filter((c) => DEFAULT_COLUMNS.includes(c.key)) : COLUMNS.filter((c) => c.group === group);
   const stats: Array<[string, string, string]> = [
@@ -237,6 +246,21 @@ function ClassLog({ audit }: { audit: TeacherAudit }) {
           </div>
         ))}
       </div>
+      {taughtUnclocked.length > 0 ? (
+        <p role="status" className="mx-3 mb-2 rounded-lg border border-[#FCD34D] bg-[#FFFBEB] px-3 py-2 text-xs text-[#78350F]">
+          <span className="font-semibold">
+            {tr("Zoom shows the teacher in the room for {count} class(es) listed as missed, with no clock-in.", { count: taughtUnclocked.length })}
+          </span>{" "}
+          {taughtUnclocked.map((r) => `${r.shiftStart ? dayLabel(r.shiftStart) : "—"} (${presence[r.shiftId].teacherMinutes} min)`).join(" · ")}
+          {". "}
+          {tr("These classes are unpaid. Check them before a missed-class penalty.")}
+        </p>
+      ) : null}
+      {doubleBooked > 0 ? (
+        <p role="status" className="mx-3 mb-2 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#475569]">
+          {tr("{count} class(es) were booked at the same time as another class of this teacher. They are listed below and are not counted as scheduled or missed.", { count: doubleBooked })}
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
         <span className="rounded-full bg-[#EFF6FF] px-2 py-1 text-[11px] font-semibold text-[#1D4ED8]">{tr("Scroll right for more columns")}</span>
         {([
@@ -270,9 +294,14 @@ function ClassLog({ audit }: { audit: TeacherAudit }) {
             {rows.map((row) => {
               const missed = row.statusRaw.toLowerCase().includes("missed");
               const open = expanded === row.shiftId;
+              const seen = presence[row.shiftId];
+              const inRoom = seen !== undefined && taughtWithoutClockIn(seen, row.scheduledHours);
               return (
                 <Fragment key={row.shiftId}>
-                  <tr className={`cursor-pointer border-b border-[#F1F5F9] ${missed ? "bg-[#FFF1F2]" : ""}`} onClick={() => setExpanded(open ? null : row.shiftId)}>
+                  <tr
+                    className={`cursor-pointer border-b border-[#F1F5F9] ${inRoom ? "bg-[#FFFBEB]" : missed ? "bg-[#FFF1F2]" : ""}`}
+                    onClick={() => setExpanded(open ? null : row.shiftId)}
+                  >
                     <td className="text-center">
                       <span className="inline-grid h-4 w-4 place-items-center rounded border border-[#CBD5E1] text-[10px]">{open ? "-" : "+"}</span>
                     </td>
@@ -285,7 +314,7 @@ function ClassLog({ audit }: { audit: TeacherAudit }) {
                   {open ? (
                     <tr className="bg-[#F8FAFC]">
                       <td colSpan={columns.length + 1} className="px-4 py-2">
-                        <RowDetails row={row} />
+                        <RowDetails row={row} presence={missed ? seen : undefined} />
                       </td>
                     </tr>
                   ) : null}
@@ -323,16 +352,55 @@ function Cell({ column, row, audit, missed }: { column: ColumnKey; row: ClassLog
       return <span style={{ color: row.finalPayment > 0 ? "#059669" : "#94A3B8" }}>{`$${fixed(row.finalPayment)}`}</span>;
     case "form":
       return <span style={{ color: row.hasForm ? "#10B981" : "#94A3B8" }}>{row.hasForm ? tr("✓ Filed") : "—"}</span>;
-    case "status":
+    case "status": {
+      const doubleBooked = isDoubleBookedStatus(row.statusRaw);
+      const color = doubleBooked ? "#64748B" : missed ? "#DC2626" : "#16A34A";
       return (
-        <span className="rounded-full px-2 py-0.5 font-semibold" style={{ color: missed ? "#DC2626" : "#16A34A", backgroundColor: missed ? "#DC26261F" : "#16A34A1F" }}>
-          {missed ? tr("✗ Missed") : tr("✓ Done")}
+        <span className="rounded-full px-2 py-0.5 font-semibold" style={{ color, backgroundColor: `${color}1F` }}>
+          {doubleBooked ? tr("Double-booked") : missed ? tr("✗ Missed") : tr("✓ Done")}
         </span>
       );
+    }
   }
 }
 
-function RowDetails({ row }: { row: ClassLogRow }) {
+/**
+ * What Zoom recorded for each class listed as missed, read once per audit.
+ * A class with no entry is still loading or could not be read.
+ */
+function useMissedClassPresence(audit: TeacherAudit, rows: readonly ClassLogRow[]): Record<string, ClassPresence> {
+  const [state, setState] = useState<{ auditId: string; byShift: Record<string, ClassPresence> }>({ auditId: "", byShift: {} });
+  useEffect(() => {
+    let live = true;
+    const missed = rows
+      .filter((r) => r.shiftStart !== null && r.statusRaw.toLowerCase().includes("missed"))
+      .map((r) => {
+        const startMs = (r.shiftStart as Date).getTime();
+        return { shiftId: r.shiftId, startMs, endMs: startMs + r.scheduledHours * 3_600_000 };
+      });
+    void loadMissedClassPresence(audit.teacherId, missed).then((byShift) => {
+      if (live) setState({ auditId: audit.id, byShift });
+    });
+    return () => {
+      live = false;
+    };
+  }, [audit.id, audit.teacherId, rows]);
+  return state.auditId === audit.id ? state.byShift : {};
+}
+
+/** One line on what the Zoom room recorded for a missed class. */
+function presenceLine(p: ClassPresence, scheduledHours: number): string {
+  if (!p.recorded) return tr("No record for this class");
+  if (p.teacherMinutes >= MIN_PRESENCE_MINUTES) {
+    return tr("Teacher in the room {minutes} of {total} min", { minutes: p.teacherMinutes, total: Math.round(scheduledHours * 60) });
+  }
+  return p.studentsSeen > 0 ? tr("Students joined; the teacher was not seen") : tr("Teacher not seen in the room");
+}
+
+function RowDetails({ row, presence }: { row: ClassLogRow; presence?: ClassPresence }) {
+  if (isDoubleBookedStatus(row.statusRaw)) {
+    return <p className="text-xs text-[#475569]">{tr("This class was booked at the same time as another class of this teacher. It is not counted as scheduled or missed.")}</p>;
+  }
   const kv: Array<[string, string]> = [
     [tr("Billed hours rule"), "Min(worked, scheduled)"],
     [
@@ -343,6 +411,7 @@ function RowDetails({ row }: { row: ClassLogRow }) {
   ];
   if (row.manualAdjustment !== 0) kv.push([tr("Manual adjustment"), `${row.manualAdjustment >= 0 ? "+" : ""}$${fixed(row.manualAdjustment)}`]);
   kv.push([tr("Final pay"), `$${fixed(row.finalPayment)}`], [tr("Form linked"), row.hasForm ? tr("Yes") : tr("No")]);
+  if (presence) kv.push([tr("Zoom room"), presenceLine(presence, row.scheduledHours)]);
   return (
     <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs">
       {kv.map(([k, v]) => (

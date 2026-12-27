@@ -24,6 +24,8 @@ import {
   type TeacherAudit,
 } from "@/lib/adminAudit";
 
+import { classPresence, presenceEventOf, type ClassPresence, type MissedClass, type PresenceEvent } from "@/lib/auditPresence";
+
 type Data = Record<string, unknown>;
 
 const TEACHER_AUDITS = "teacher_audits";
@@ -50,6 +52,37 @@ export async function loadTeacherAudits(months: readonly string[]): Promise<Teac
   if (months.length === 0) return [];
   if (months.length === 1) return monthAudits(months[0]);
   return mergeMonthAudits(await Promise.all(months.map(monthAudits)));
+}
+
+/**
+ * What the Zoom room recorded for each missed class of one teacher
+ * (class_presence_events/{shiftId}/events, written by the hub bot). A class
+ * that cannot be read is left out.
+ */
+export async function loadMissedClassPresence(teacherId: string, classes: readonly MissedClass[]): Promise<Record<string, ClassPresence>> {
+  const out: Record<string, ClassPresence> = {};
+  await Promise.all(
+    classes.map(async (c) => {
+      try {
+        const snap = await getDocs(collection(db, "class_presence_events", c.shiftId, "events"));
+        const events = snap.docs.map((d) => presenceEventOf(d.data())).filter((e): e is PresenceEvent => e !== null);
+        out[c.shiftId] = classPresence(events, teacherId, c.startMs, c.endMs);
+      } catch {
+        // Nothing is shown for this class.
+      }
+    }),
+  );
+  return out;
+}
+
+/** The latest run of the pay check (one document a run), or null when it has never run or cannot be read. */
+export async function loadLatestPayCheck(): Promise<Data | null> {
+  try {
+    const snap = await getDocs(query(collection(db, "pay_integrity_reports"), orderBy("ranAt", "desc"), limit(1)));
+    return snap.empty ? null : snap.docs[0].data();
+  } catch {
+    return null;
+  }
 }
 
 export async function loadTeacherAudit(id: string): Promise<TeacherAudit | null> {

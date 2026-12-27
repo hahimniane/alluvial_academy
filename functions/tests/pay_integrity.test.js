@@ -111,3 +111,12 @@ describe('what the email puts first', () => {
     expect(html).toMatch(/Approved forms and attestations add hours/);
   });
 });
+
+test('the check runs daily but the email goes out on Monday, New York time', () => {
+  const {_isEmailDay} = require('../handlers/pay_integrity');
+  expect(_isEmailDay(new Date('2026-12-28T13:00:00Z'))).toBe(true); // Monday 8 a.m.
+  expect(_isEmailDay(new Date('2026-12-29T13:00:00Z'))).toBe(false); // Tuesday
+  expect(_isEmailDay(new Date('2026-12-27T13:00:00Z'))).toBe(false); // Sunday
+  // Late Sunday evening in New York is already Monday in UTC: still no email.
+  expect(_isEmailDay(new Date('2026-12-28T03:00:00Z'))).toBe(false);
+});

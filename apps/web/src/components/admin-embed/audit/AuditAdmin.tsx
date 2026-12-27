@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
@@ -27,6 +28,8 @@ import { tr } from "@/lib/i18n";
 import {
   auditDateLabel,
   auditDepartment,
+  auditMonthIsOver,
+  auditsBehindTheirMonth,
   filterAudits,
   headerStats,
   monthDayLabel,
@@ -39,6 +42,7 @@ import {
   statusBadge,
   teacherAuditsCsv,
   totalPaymentLabel,
+  unauditedTeachers,
   addMonthsYm,
   ymOf,
   type PeriodMode,
@@ -46,7 +50,7 @@ import {
   type TeacherAudit,
 } from "@/lib/adminAudit";
 import { fixed } from "@/lib/adminAuditPay";
-import { loadTeacherAudits, loadTeacherSearchData, periodYearMonths } from "@/lib/adminAuditData";
+import { loadLatestPayCheck, loadTeacherAudits, loadTeacherSearchData, periodYearMonths } from "@/lib/adminAuditData";
 import { AccessPrompt } from "../AccessPrompt";
 import { SnackView, useSnack } from "../ui";
 import { useEmbeddedAdmin } from "../useEmbeddedAdmin";
@@ -91,6 +95,7 @@ function Audits() {
   const [detailId, setDetailId] = useState<string | null>(null);
   const [leaderReload, setLeaderReload] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
+  const [payCheck, setPayCheck] = useState<Record<string, unknown> | null>(null);
   const { snack, say } = useSnack();
 
   const load = useCallback(async (p: Period) => {
@@ -113,6 +118,16 @@ function Audits() {
     void load(period);
   }, [load, period, reloadKey]);
 
+  useEffect(() => {
+    let live = true;
+    void loadLatestPayCheck().then((report) => {
+      if (live) setPayCheck(report);
+    });
+    return () => {
+      live = false;
+    };
+  }, [reloadKey]);
+
   useFlutterEvents(
     useCallback((event) => {
       if (event.type === "generating") setGenerating(event.value);
@@ -130,6 +145,15 @@ function Audits() {
   const stats = useMemo(() => headerStats(audits ?? []), [audits]);
   const flutter = hasFlutterFrame();
   const allTime = period.mode === "all_time";
+
+  // A finished month whose audits are missing classes: worked out before the
+  // month ended, or never made for a teacher who clocked in.
+  const oneFinishedMonth = period.mode === "one_month" && auditMonthIsOver(period.start);
+  const behind = useMemo(() => (oneFinishedMonth ? auditsBehindTheirMonth(audits ?? []) : []), [oneFinishedMonth, audits]);
+  const unaudited = useMemo(
+    () => (oneFinishedMonth && audits !== null ? unauditedTeachers(payCheck, period.start, new Set(audits.map((a) => a.teacherId))) : []),
+    [oneFinishedMonth, audits, payCheck, period.start],
+  );
 
   const exportCsv = () => {
     try {
@@ -238,6 +262,46 @@ function Audits() {
             />
           </div>
           <section className="min-h-0 flex-1 overflow-auto px-6 py-4">
+            {audits !== null && !failed && (behind.length > 0 || unaudited.length > 0) ? (
+              <div role="status" className="mb-4 flex flex-wrap items-start gap-3 rounded-lg border border-[#FCD34D] bg-[#FFFBEB] px-4 py-3 text-sm text-[#78350F]">
+                <AlertTriangle size={18} className="mt-0.5 shrink-0 text-[#D97706]" aria-hidden />
+                <div className="min-w-[240px] flex-1 space-y-1">
+                  {behind.length > 0 ? (
+                    <p>
+                      {tr("{count} audit(s) were last calculated before {month} ended, so the last classes of the month are not counted in them.", {
+                        count: behind.length,
+                        month: monthLongLabel(period.start),
+                      })}
+                    </p>
+                  ) : null}
+                  {unaudited.length > 0 ? (
+                    <p>
+                      {tr("{count} teacher(s) clocked in during {month} and have no audit: {names}.", {
+                        count: unaudited.length,
+                        month: monthLongLabel(period.start),
+                        names: unaudited.map((t) => `${t.name} (${fixed(t.hours, 1)} h)`).join(", "),
+                      })}
+                    </p>
+                  ) : null}
+                  <p className="text-xs text-[#92400E]">{tr("Updating keeps every evaluation, adjustment and review as it is.")}</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={generating || !flutter}
+                  onClick={() =>
+                    askFlutter({
+                      type: "refreshTeachers",
+                      yearMonth: period.start,
+                      teacherIds: [...new Set([...behind.map((a) => a.teacherId), ...unaudited.map((t) => t.teacherId)])],
+                    })
+                  }
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#B45309] px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  {generating ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <RefreshCw size={16} aria-hidden />}
+                  {generating ? tr("Updating...") : tr("Update these audits")}
+                </button>
+              </div>
+            ) : null}
             {audits === null ? (
               <div className="grid h-full place-items-center" role="status" aria-label={tr("Loading")}>
                 <span className="h-9 w-9 animate-spin rounded-full border-4 border-[#DBEAFE] border-t-[#0078D4]" />

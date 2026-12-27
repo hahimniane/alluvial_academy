@@ -13,6 +13,7 @@ import '../models/admin_audit.dart';
 import '../models/teacher_audit_full.dart';
 import '../services/admin_audit_service.dart';
 import '../services/audit_performance_optimizer.dart';
+import '../services/teacher_audit_service.dart';
 import '../widgets/admin_audit_detail/admin_audit_evaluation_workspace.dart';
 import '../widgets/audit_detail_panel.dart';
 import '../widgets/teacher_dispute_resolution_dialog.dart';
@@ -137,6 +138,11 @@ class _AdminAuditWebFrameState extends State<AdminAuditWebFrame> {
           await _generateTeachers(data['yearMonth']?.toString() ?? '');
         case 'generateLeaders':
           await _generateLeaders(data['yearMonth']?.toString() ?? '');
+        case 'refreshTeachers':
+          await _refreshTeachers(
+            data['yearMonth']?.toString() ?? '',
+            _strings(data['teacherIds']),
+          );
         case 'exportExcel':
           await _exportExcel(data);
         case 'reviewMode':
@@ -202,6 +208,34 @@ class _AdminAuditWebFrameState extends State<AdminAuditWebFrame> {
             yearMonth: yearMonth);
       },
     ).showGenerateAuditDialog();
+  }
+
+  /// Works the named teachers' audits out again from the month's records,
+  /// making one for a teacher who has none. Evaluations, adjustments, reviews
+  /// and the status are kept (see TeacherAuditService._writeAuditsBatch).
+  Future<void> _refreshTeachers(String yearMonth, List<String> teacherIds) async {
+    if (yearMonth.isEmpty || teacherIds.isEmpty) return;
+    _tell('generating', {'value': true});
+    try {
+      final results = await TeacherAuditService.computeAuditsBatch(
+        teacherIds: teacherIds,
+        yearMonth: yearMonth,
+      );
+      final updated = results.values.where((ok) => ok).length;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(updated == teacherIds.length
+                ? '$updated audit(s) updated'
+                : '$updated of ${teacherIds.length} audit(s) updated'),
+            backgroundColor: updated == teacherIds.length ? Colors.green : Colors.orange,
+          ),
+        );
+      }
+    } finally {
+      _tell('generating', {'value': false});
+      _tell('reload');
+    }
   }
 
   Future<void> _generateLeaders(String yearMonth) async {

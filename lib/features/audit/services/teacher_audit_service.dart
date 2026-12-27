@@ -7,6 +7,7 @@ import 'dart:async';
 import '../../chat/services/chat_service.dart';
 import '../../../core/audit/audit_assignment_metrics.dart';
 import '../../../core/audit/audit_month.dart';
+import '../../../core/audit/double_booked_classes.dart';
 import '../../../core/constants/penalty_reasons.dart';
 import '../models/teacher_audit_full.dart';
 import 'audit_message_composer.dart';
@@ -642,6 +643,40 @@ class TeacherAuditService {
     };
   }
 
+  /// Per teacher, the missed classes that shared their hour with another of
+  /// that teacher's classes in the month, mapped to the class they clashed
+  /// with (see [doubleBookedClasses]). Takes plain maps so it can be tested
+  /// without Firestore.
+  @visibleForTesting
+  static Map<String, Map<String, String>> doubleBookedByTeacher(
+    Iterable<MapEntry<String, Map<String, dynamic>>> shifts,
+    DateTime startDate,
+    DateTime endDate,
+  ) {
+    final slotsByTeacher = <String, List<ClassSlot>>{};
+    for (final shift in shifts) {
+      final data = shift.value;
+      if (data['isBanned'] == true) continue;
+      final teacherId = data['teacher_id'] as String?;
+      final start = (data['shift_start'] as Timestamp?)?.toDate();
+      final end = (data['shift_end'] as Timestamp?)?.toDate();
+      if (teacherId == null || start == null || end == null) continue;
+      if (!_isDateInRange(start, startDate, endDate)) continue;
+      slotsByTeacher.putIfAbsent(teacherId, () => []).add(ClassSlot(
+            id: shift.key,
+            start: start,
+            end: end,
+            status: (data['status'] ?? 'scheduled').toString(),
+          ));
+    }
+    final result = <String, Map<String, String>>{};
+    for (final entry in slotsByTeacher.entries) {
+      final clashes = doubleBookedClasses(entry.value);
+      if (clashes.isNotEmpty) result[entry.key] = clashes;
+    }
+    return result;
+  }
+
   /// **ULTRA-OPTIMIZATION: Single-pass data processing (eliminates O(n×m) operations)**
   static Map<String, _TeacherCache> _processMonthDataSinglePass({
     required ShiftDocs shifts,
@@ -698,6 +733,21 @@ class TeacherAuditService {
       leavePeriods.putIfAbsent(teacherId, () => []).add(period);
     }
 
+    // **PRE-PASS: classes that lost their hour to another class of the same
+    // teacher.** They stay in the audit's class list, labelled, but are neither
+    // scheduled nor missed: the schedule double-booked the teacher.
+    final doubleBooked = doubleBookedByTeacher(
+      shifts.docs.map((shift) {
+        final data = shift.data();
+        return MapEntry(
+          shift.id,
+          data is Map<String, dynamic> ? data : const <String, dynamic>{},
+        );
+      }),
+      startDate,
+      endDate,
+    );
+
     // **PASS 1: Process shifts - O(n) instead of O(n×m)**
     for (final shift in shifts.docs) {
       final data = shift.data();
@@ -715,6 +765,11 @@ class TeacherAuditService {
 
       final cache = caches.putIfAbsent(teacherId, () => _TeacherCache());
       cache.shifts.add(shift);
+      final clash = doubleBooked[teacherId]?[shift.id];
+      if (clash != null) {
+        cache.doubleBookedWith[shift.id] = clash;
+        continue;
+      }
       cache.scheduled++;
 
       final status = dataMap['status'] ?? 'scheduled';
@@ -1150,6 +1205,7 @@ class TeacherAuditService {
       final shiftHourlyRate = (dataMap['hourly_rate'] as num?)?.toDouble();
       final title =
           dataMap['custom_name'] ?? dataMap['auto_generated_name'] ?? 'Unnamed';
+      final clash = cache.doubleBookedWith[shift.id];
 
       detailedShifts.add({
         'id': shift.id,
@@ -1157,7 +1213,10 @@ class TeacherAuditService {
         'start': Timestamp.fromDate(start),
         'end': Timestamp.fromDate(end),
         'duration': duration,
-        'status': status,
+        // A double-booked class carries the audit's own label, so no screen
+        // reads it as an absence; the class it clashed with is kept beside it.
+        'status': clash != null ? kAuditStatusDoubleBooked : status,
+        if (clash != null) 'doubleBookedWith': clash,
         'subject': subject,
         'hourlyRate': shiftHourlyRate,
         'fromShiftTrade': dataMap['claimed_via_shift_trade'] == true,
@@ -4854,6 +4913,10 @@ class _TeacherCache {
   int missed = 0;
   int cancelled = 0;
   int excused = 0;
+
+  /// Missed classes that shared their hour with another class of this teacher,
+  /// each mapped to that class. Not counted as scheduled or missed.
+  final Map<String, String> doubleBookedWith = {};
   int totalClockIns = 0;
   double totalHours = 0;
   final Map<String, double> hoursBySubject = {};
