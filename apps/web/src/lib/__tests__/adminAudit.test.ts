@@ -320,10 +320,11 @@ test("an audit worked out before its month ended is behind, until it is approved
     audit("fresh", { userId: "fresh", metricsComputedAt: stamp("2026-12-01T06:00:00Z") }),
     // Approved audits are worked out again at approval and are left alone.
     audit("paid", { userId: "paid", status: "completed", metricsComputedAt: stamp("2026-11-30T15:00:00Z") }),
-    // No calculation time at all: the older field is used, and it is early too.
-    audit("old", { userId: "old", status: "pending", lastUpdated: stamp("2026-11-02T00:00:00Z") }),
+    // No calculation time recorded: a review in the new month moved
+    // lastUpdated, which says nothing about when the hours were worked out.
+    audit("reviewed", { userId: "reviewed", lastUpdated: stamp("2026-12-06T00:00:00Z") }),
   ];
-  assert.deepEqual(auditsBehindTheirMonth(list, now).map((a) => a.teacherId), ["early", "old"]);
+  assert.deepEqual(auditsBehindTheirMonth(list, now).map((a) => a.teacherId), ["early", "reviewed"]);
   // While the month is still running nothing is behind: classes are still to come.
   assert.deepEqual(auditsBehindTheirMonth(list, new Date("2026-11-30T20:00:00Z")), []);
 });

@@ -904,14 +904,19 @@ const APPROVED_STATUSES: readonly AuditStatus[] = ["ceoApproved", "completed"];
  * month's last classes are not in them yet. A teacher was short a whole day's
  * classes this way: the audit was generated on the last morning of the month
  * and nothing worked it out again.
+ *
+ * Only the calculation time counts. `lastUpdated` also moves when somebody
+ * reviews the audit or writes in its chat, so an audit touched in the new
+ * month would look current while its hours were still the old ones. An audit
+ * that does not record when it was calculated is treated as behind: working
+ * it out again costs nothing and records the time.
  */
 export function auditsBehindTheirMonth(audits: readonly TeacherAudit[], now: Date = new Date()): TeacherAudit[] {
   return audits.filter((a) => {
     if (APPROVED_STATUSES.includes(a.status)) return false;
     const closes = auditMonthClosesAt(a.yearMonth);
     if (!closes || now.getTime() < closes.getTime()) return false;
-    const computed = a.metricsComputedAt ?? a.lastUpdated;
-    return computed === null || computed.getTime() < closes.getTime();
+    return a.metricsComputedAt === null || a.metricsComputedAt.getTime() < closes.getTime();
   });
 }
 
