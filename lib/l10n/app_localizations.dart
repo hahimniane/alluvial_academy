@@ -33549,6 +33549,19 @@ abstract class AppLocalizations {
   /// **'You already have another class scheduled at this time.'**
   String get rescheduleConflictWarning;
 
+  /// No description provided for @teacherClashPickDifferentTime.
+  ///
+  /// In en, this message translates to:
+  /// **'You already have \"{className}\" at that time ({start} – {end}). Pick a different time.'**
+  String teacherClashPickDifferentTime(
+      String className, String start, String end);
+
+  /// No description provided for @teacherClashCannotClaim.
+  ///
+  /// In en, this message translates to:
+  /// **'You already have \"{className}\" during this class ({start} – {end}), so you can\'t claim it.'**
+  String teacherClashCannotClaim(String className, String start, String end);
+
   /// No description provided for @submitRequest.
   ///
   /// In en, this message translates to:

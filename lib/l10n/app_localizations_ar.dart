@@ -18452,6 +18452,17 @@ class AppLocalizationsAr extends AppLocalizations {
       'لديك بالفعل حصة أخرى مجدولة في هذا الوقت.';
 
   @override
+  String teacherClashPickDifferentTime(
+      String className, String start, String end) {
+    return 'لديك بالفعل «$className» في ذلك الوقت ($start – $end). اختر وقتًا آخر.';
+  }
+
+  @override
+  String teacherClashCannotClaim(String className, String start, String end) {
+    return 'لديك بالفعل «$className» خلال هذه الحصة ($start – $end)، لذلك لا يمكنك أخذها.';
+  }
+
+  @override
   String get submitRequest => 'إرسال الطلب';
 
   @override

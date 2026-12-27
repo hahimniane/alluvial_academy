@@ -11,6 +11,7 @@ import 'package:alluwalacademyadmin/core/models/employee_model.dart';
 import 'package:alluwalacademyadmin/features/shift_management/models/enhanced_recurrence.dart';
 import 'package:alluwalacademyadmin/features/shift_management/services/wage_management_service.dart';
 import 'package:alluwalacademyadmin/features/shift_management/enums/shift_enums.dart';
+import 'package:alluwalacademyadmin/features/shift_management/services/shift_clash.dart';
 import 'package:alluwalacademyadmin/core/utils/timezone_utils.dart';
 import 'package:alluwalacademyadmin/core/utils/environment_utils.dart';
 import 'package:alluwalacademyadmin/core/utils/performance_logger.dart';
@@ -384,10 +385,10 @@ class ShiftService {
     final claimSnap = await shiftRef.get();
     if (claimSnap.exists) {
       final claimShift = TeachingShift.fromFirestore(claimSnap);
-      final conflict = await _findFirstConflictingShift(
+      final conflict = await findTeacherClash(
         teacherId: uid,
-        shiftStart: claimShift.shiftStart,
-        shiftEnd: claimShift.shiftEnd,
+        start: claimShift.shiftStart,
+        end: claimShift.shiftEnd,
         excludeShiftId: shiftId,
       );
       if (conflict != null) {
@@ -1459,6 +1460,59 @@ class ShiftService {
     }
 
     return null;
+  }
+
+  /// The teacher's own class that overlaps [start]–[end], for warning them
+  /// before they pick that time. Unlike the admin checks, cancelled and deleted
+  /// classes do not count, matching what the server refuses.
+  static Future<TeachingShift?> findTeacherClash({
+    required String teacherId,
+    required DateTime start,
+    required DateTime end,
+    String? excludeShiftId,
+  }) async {
+    final startOfDay = start.isUtc
+        ? DateTime.utc(start.year, start.month, start.day)
+        : DateTime(start.year, start.month, start.day);
+    final rangeStart = startOfDay.subtract(const Duration(days: 1));
+    final rangeEnd = startOfDay.add(const Duration(days: 2));
+
+    List<QueryDocumentSnapshot> docs;
+    try {
+      final snapshot = await _shiftsCollection
+          .where('teacher_id', isEqualTo: teacherId)
+          .where('shift_start',
+              isGreaterThanOrEqualTo: Timestamp.fromDate(rangeStart))
+          .where('shift_start', isLessThan: Timestamp.fromDate(rangeEnd))
+          .get();
+      docs = snapshot.docs;
+    } on FirebaseException catch (firestoreError) {
+      final missingIndex = firestoreError.code == 'failed-precondition' &&
+          (firestoreError.message?.contains('index') ?? false);
+      if (!missingIndex) rethrow;
+      final snapshot = await _shiftsCollection
+          .where('teacher_id', isEqualTo: teacherId)
+          .get();
+      docs = snapshot.docs;
+    }
+
+    final shifts = <TeachingShift>[];
+    for (final doc in docs) {
+      final data = doc.data() as Map<String, dynamic>;
+      // The model has no "deleted" status, so it is read off the document.
+      if ('${data['status']}'.toLowerCase() == 'deleted') continue;
+      try {
+        shifts.add(TeachingShift.fromFirestore(doc));
+      } catch (e) {
+        AppLogger.error('Error parsing shift document ${doc.id}: $e');
+      }
+    }
+    return findClashingShift(
+      shifts: shifts,
+      start: start,
+      end: end,
+      excludeShiftId: excludeShiftId,
+    );
   }
 
   /// Create a new teaching shift.

@@ -9,14 +9,20 @@ import '../../../core/utils/timezone_utils.dart';
 import '../../../core/widgets/timezone_selector_field.dart';
 import 'package:alluwalacademyadmin/core/utils/app_logger.dart';
 import 'package:alluwalacademyadmin/l10n/app_localizations.dart';
+import '../services/shift_service.dart';
+import 'teacher_clash_widgets.dart';
 
 /// Dialog for teachers to directly reschedule shifts
 class RescheduleShiftDialog extends StatefulWidget {
   final TeachingShift shift;
 
+  /// Replaces the Firestore lookup in tests.
+  final TeacherClashLookup? findClash;
+
   const RescheduleShiftDialog({
     super.key,
     required this.shift,
+    this.findClash,
   });
 
   @override
@@ -30,6 +36,8 @@ class _RescheduleShiftDialogState extends State<RescheduleShiftDialog> {
   bool _isLoading = false;
   String _selectedTimezone = 'UTC';
   String? _teacherTimezone;
+  TeachingShift? _clash;
+  int _clashCheck = 0;
 
   @override
   void initState() {
@@ -59,6 +67,7 @@ class _RescheduleShiftDialogState extends State<RescheduleShiftDialog> {
           _teacherTimezone = timezone;
           _selectedTimezone = timezone ?? widget.shift.teacherTimezone;
         });
+        _checkClash();
       } else {
         setState(() {
           _selectedTimezone = widget.shift.teacherTimezone;
@@ -70,6 +79,43 @@ class _RescheduleShiftDialogState extends State<RescheduleShiftDialog> {
         _selectedTimezone = widget.shift.teacherTimezone;
       });
     }
+  }
+
+  /// Looks for another class at the picked time. Only the answer to the latest
+  /// pick is kept.
+  Future<void> _checkClash() async {
+    final check = ++_clashCheck;
+    if (_clash != null) setState(() => _clash = null);
+
+    final start = _newStartTime;
+    final end = _newEndTime;
+    if (start == null || end == null || !end.isAfter(start)) return;
+
+    DateTime toUtc(DateTime t) => TimezoneUtils.convertToUtc(
+        DateTime(t.year, t.month, t.day, t.hour, t.minute), _selectedTimezone);
+
+    try {
+      final lookup = widget.findClash ??
+          (DateTime from, DateTime to) => ShiftService.findTeacherClash(
+                teacherId: widget.shift.teacherId,
+                start: from,
+                end: to,
+                excludeShiftId: widget.shift.id,
+              );
+      final clash = await lookup(toUtc(start), toUtc(end));
+      if (!mounted || check != _clashCheck) return;
+      setState(() => _clash = clash);
+    } catch (e) {
+      AppLogger.error('Error checking for a clashing class: $e');
+    }
+  }
+
+  String _clashMessage(TeachingShift clash) {
+    final timezone = _teacherTimezone ?? widget.shift.teacherTimezone;
+    String time(DateTime t) => DateFormat('h:mm a')
+        .format(TimezoneUtils.convertToTimezone(t, timezone));
+    return AppLocalizations.of(context)!.teacherClashPickDifferentTime(
+        clash.displayName, time(clash.shiftStart), time(clash.shiftEnd));
   }
 
   Future<void> _submitRescheduleRequest() async {
@@ -355,14 +401,17 @@ class _RescheduleShiftDialogState extends State<RescheduleShiftDialog> {
                       _newStartTime ??
                           TimezoneUtils.convertToTimezone(
                               widget.shift.shiftStart, _selectedTimezone),
-                      (time) => setState(() {
-                        _newStartTime = time;
-                        // Keep the class the same length: moving the start
-                        // moves the end with it (including its date), so the
-                        // end can't silently stay on the old day.
-                        _newEndTime = time.add(widget.shift.shiftEnd
-                            .difference(widget.shift.shiftStart));
-                      }),
+                      (time) {
+                        setState(() {
+                          _newStartTime = time;
+                          // Keep the class the same length: moving the start
+                          // moves the end with it (including its date), so the
+                          // end can't silently stay on the old day.
+                          _newEndTime = time.add(widget.shift.shiftEnd
+                              .difference(widget.shift.shiftStart));
+                        });
+                        _checkClash();
+                      },
                     ),
                     const SizedBox(height: 16),
 
@@ -381,8 +430,15 @@ class _RescheduleShiftDialogState extends State<RescheduleShiftDialog> {
                       _newEndTime ??
                           TimezoneUtils.convertToTimezone(
                               widget.shift.shiftEnd, _selectedTimezone),
-                      (time) => setState(() => _newEndTime = time),
+                      (time) {
+                        setState(() => _newEndTime = time);
+                        _checkClash();
+                      },
                     ),
+                    if (_clash != null) ...[
+                      const SizedBox(height: 8),
+                      TeacherClashWarning(message: _clashMessage(_clash!)),
+                    ],
                     const SizedBox(height: 16),
 
                     // Conversion Preview
@@ -439,7 +495,9 @@ class _RescheduleShiftDialogState extends State<RescheduleShiftDialog> {
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton(
-                      onPressed: _isLoading ? null : _submitRescheduleRequest,
+                      onPressed: _isLoading || _clash != null
+                          ? null
+                          : _submitRescheduleRequest,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF0386FF),
                         foregroundColor: Colors.white,
@@ -600,8 +658,10 @@ class _RescheduleShiftDialogState extends State<RescheduleShiftDialog> {
             color: const Color(0xFF111827),
             fontSize: 14,
           ),
-          onTimezoneSelected: (value) =>
-              setState(() => _selectedTimezone = value),
+          onTimezoneSelected: (value) {
+            setState(() => _selectedTimezone = value);
+            _checkClash();
+          },
         ),
       ],
     );

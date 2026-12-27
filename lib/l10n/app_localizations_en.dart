@@ -18505,6 +18505,17 @@ class AppLocalizationsEn extends AppLocalizations {
       'You already have another class scheduled at this time.';
 
   @override
+  String teacherClashPickDifferentTime(
+      String className, String start, String end) {
+    return 'You already have \"$className\" at that time ($start – $end). Pick a different time.';
+  }
+
+  @override
+  String teacherClashCannotClaim(String className, String start, String end) {
+    return 'You already have \"$className\" during this class ($start – $end), so you can\'t claim it.';
+  }
+
+  @override
   String get submitRequest => 'Submit Request';
 
   @override

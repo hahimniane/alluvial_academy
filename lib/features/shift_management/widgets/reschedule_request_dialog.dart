@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../models/teaching_shift.dart';
 import '../services/reschedule_request_service.dart';
 import '../services/shift_service.dart';
+import 'teacher_clash_widgets.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../l10n/app_localizations.dart';
 
@@ -14,9 +15,13 @@ import '../../../l10n/app_localizations.dart';
 class RescheduleRequestDialog extends StatefulWidget {
   final TeachingShift shift;
 
+  /// Replaces the Firestore lookup in tests.
+  final TeacherClashLookup? findClash;
+
   const RescheduleRequestDialog({
     super.key,
     required this.shift,
+    this.findClash,
   });
 
   @override
@@ -30,7 +35,8 @@ class _RescheduleRequestDialogState extends State<RescheduleRequestDialog> {
   String _selectedReason = 'power_outage';
   final TextEditingController _notesController = TextEditingController();
   bool _isSubmitting = false;
-  String? _conflictError;
+  TeachingShift? _clash;
+  int _clashCheck = 0;
 
   @override
   void initState() {
@@ -39,6 +45,40 @@ class _RescheduleRequestDialogState extends State<RescheduleRequestDialog> {
     final tomorrow = DateTime.now().add(const Duration(days: 1));
     _selectedDate = DateTime(tomorrow.year, tomorrow.month, tomorrow.day);
     _selectedTime = TimeOfDay.fromDateTime(widget.shift.shiftStart);
+    _checkClash();
+  }
+
+  Future<TeachingShift?> _findClash(DateTime start, DateTime end) {
+    final lookup = widget.findClash;
+    if (lookup != null) return lookup(start, end);
+    return ShiftService.findTeacherClash(
+      teacherId: widget.shift.teacherId,
+      start: start,
+      end: end,
+      excludeShiftId: widget.shift.id,
+    );
+  }
+
+  /// Looks for another class at the picked time. Only the answer to the latest
+  /// pick is kept.
+  Future<void> _checkClash() async {
+    final check = ++_clashCheck;
+    _clash = null;
+    try {
+      final clash = await _findClash(
+          _proposedStartLocal.toUtc(), _proposedEndLocal.toUtc());
+      if (!mounted || check != _clashCheck) return;
+      setState(() => _clash = clash);
+    } catch (e) {
+      AppLogger.error('Error checking for a clashing class: $e');
+    }
+  }
+
+  String _clashMessage(AppLocalizations loc, TeachingShift clash) {
+    String time(DateTime t) =>
+        TimeOfDay.fromDateTime(t.toLocal()).format(context);
+    return loc.teacherClashPickDifferentTime(
+        clash.displayName, time(clash.shiftStart), time(clash.shiftEnd));
   }
 
   @override
@@ -88,7 +128,6 @@ class _RescheduleRequestDialogState extends State<RescheduleRequestDialog> {
   Future<void> _submitRequest(AppLocalizations loc) async {
     setState(() {
       _isSubmitting = true;
-      _conflictError = null;
     });
 
     try {
@@ -99,18 +138,10 @@ class _RescheduleRequestDialogState extends State<RescheduleRequestDialog> {
       final endUtc = _proposedEndLocal.toUtc();
 
       // Check conflict for teacher
-      final hasConflict = await ShiftService.hasConflictingShift(
-        teacherId: widget.shift.teacherId,
-        shiftStart: startUtc,
-        shiftEnd: endUtc,
-        excludeShiftId: widget.shift.id,
-      );
+      final clash = await _findClash(startUtc, endUtc);
 
-      if (hasConflict) {
-        setState(() {
-          _conflictError = loc.rescheduleConflictWarning;
-          _isSubmitting = false;
-        });
+      if (clash != null) {
+        if (mounted) setState(() => _clash = clash);
         return;
       }
 
@@ -298,10 +329,8 @@ class _RescheduleRequestDialogState extends State<RescheduleRequestDialog> {
                     lastDate: today.add(const Duration(days: 60)),
                   );
                   if (picked != null) {
-                    setState(() {
-                      _selectedDate = picked;
-                      _conflictError = null;
-                    });
+                    setState(() => _selectedDate = picked);
+                    _checkClash();
                   }
                 },
                 child: Container(
@@ -345,10 +374,8 @@ class _RescheduleRequestDialogState extends State<RescheduleRequestDialog> {
                     initialTime: _selectedTime,
                   );
                   if (picked != null) {
-                    setState(() {
-                      _selectedTime = picked;
-                      _conflictError = null;
-                    });
+                    setState(() => _selectedTime = picked);
+                    _checkClash();
                   }
                 },
                 child: Container(
@@ -373,6 +400,10 @@ class _RescheduleRequestDialogState extends State<RescheduleRequestDialog> {
                   ),
                 ),
               ),
+              if (_clash != null) ...[
+                const SizedBox(height: 8),
+                TeacherClashWarning(message: _clashMessage(loc, _clash!)),
+              ],
               const SizedBox(height: 14),
 
               // Reason dropdown
@@ -439,42 +470,15 @@ class _RescheduleRequestDialogState extends State<RescheduleRequestDialog> {
                 ),
               ),
 
-              // Conflict error banner if present
-              if (_conflictError != null) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFEF2F2),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFFFECACA)),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.error_outline,
-                          color: Color(0xFFDC2626), size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _conflictError!,
-                          style: GoogleFonts.inter(
-                            fontSize: 12,
-                            color: const Color(0xFF991B1B),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-
               const SizedBox(height: 18),
 
               // Submit Button
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  onPressed: _isSubmitting ? null : () => _submitRequest(loc),
+                  onPressed: _isSubmitting || _clash != null
+                      ? null
+                      : () => _submitRequest(loc),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF0386FF),
                     foregroundColor: Colors.white,
