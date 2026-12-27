@@ -25,6 +25,7 @@ import '../../time_clock/widgets/edit_timesheet_dialog.dart';
 import 'report_schedule_issue_dialog.dart';
 import 'reschedule_shift_dialog.dart';
 import 'reschedule_request_dialog.dart';
+import 'teacher_clash_widgets.dart';
 import '../services/reschedule_request_service.dart';
 import '../../../core/constants/audit_policy.dart';
 import 'package:flutter/foundation.dart';
@@ -718,6 +719,8 @@ class _ShiftDetailsDialogState extends State<ShiftDetailsDialog> {
   }
 
   String _messageForClaimShiftError(Object e, AppLocalizations l10n) {
+    final clashReason = claimClashRefusalMessage(e);
+    if (clashReason != null) return clashReason;
     if (e is FirebaseFunctionsException) {
       if (e.code == 'permission-denied' &&
           ShiftTrading.isLeadershipDuty(_liveShift ?? widget.shift)) {
@@ -762,84 +765,58 @@ class _ShiftDetailsDialogState extends State<ShiftDetailsDialog> {
     return l10n.claimShiftErrorGeneric;
   }
 
+  /// Claims from this dialog, which stays open until the claim is answered.
   Future<void> _handleClaimShiftFromDetails() async {
     final l10n = AppLocalizations.of(context)!;
     final currentUser = FirebaseAuth.instance.currentUser;
     if (currentUser == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
+    final shift = _liveShift ?? widget.shift;
 
     // Show confirmation dialog
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            const Icon(Icons.add_task, color: Color(0xff10B981)),
-            const SizedBox(width: 12),
-            Text(
-              l10n.claimShift,
-              style: GoogleFonts.inter(
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
+      builder: (context) => ClaimShiftConfirmDialog(
+        shift: shift,
+        findClash: (start, end) => ShiftService.findTeacherClash(
+          teacherId: currentUser.uid,
+          start: start,
+          end: end,
+          excludeShiftId: shift.id,
         ),
-        content: Text(l10n.confirmClaimShiftMessage),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(l10n.commonCancel),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xff10B981),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-            ),
-            child: Text(l10n.claimShift),
-          ),
-        ],
+        formatTime: (time) => DateFormat('h:mm a').format(time.toLocal()),
       ),
     );
 
-    if (confirmed == true) {
-      setState(() => _isLoading = true);
-      try {
-        await ShiftService.claimPublishedShift(
-          widget.shift.id,
-          isLeadershipDuty:
-              ShiftTrading.isLeadershipDuty(_liveShift ?? widget.shift),
-        );
-
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(l10n.shiftClaimedSuccessfullyCheckMyShifts),
-              backgroundColor: const Color(0xff10B981),
-            ),
-          );
-          _loadDetails();
-          widget.onRefresh?.call();
-        }
-      } catch (e) {
-        AppLogger.error('Error claiming shift from details: $e');
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(_messageForClaimShiftError(e, l10n)),
-              backgroundColor: Colors.red,
-              duration: const Duration(seconds: 5),
-            ),
-          );
-        }
-      } finally {
-        if (mounted) setState(() => _isLoading = false);
-      }
+    if (confirmed != true || !mounted) return;
+    setState(() => _isLoading = true);
+    SnackBar result;
+    try {
+      await ShiftService.claimPublishedShift(
+        widget.shift.id,
+        isLeadershipDuty: ShiftTrading.isLeadershipDuty(shift),
+      );
+      result = SnackBar(
+        content: Text(l10n.shiftClaimedSuccessfullyCheckMyShifts),
+        backgroundColor: const Color(0xff10B981),
+      );
+      widget.onRefresh?.call();
+    } catch (e) {
+      AppLogger.error('Error claiming shift from details: $e');
+      result = SnackBar(
+        content: Text(_messageForClaimShiftError(e, l10n)),
+        backgroundColor: Colors.red,
+        duration: const Duration(seconds: 5),
+      );
     }
+    if (route != null && route.isCurrent) {
+      navigator.pop();
+    } else if (mounted) {
+      setState(() => _isLoading = false);
+    }
+    messenger.showSnackBar(result);
   }
 
   /// Takes my own offer back, so the class or duty stays with me.
@@ -3788,8 +3765,8 @@ class _ShiftDetailsDialogState extends State<ShiftDetailsDialog> {
               flex: 2,
               child: ElevatedButton.icon(
                 onPressed: () {
-                  Navigator.pop(context);
                   if (widget.onClaimShift != null) {
+                    Navigator.pop(context);
                     widget.onClaimShift?.call();
                   } else {
                     // Fallback for when dialog is opened from elsewhere but shift is published

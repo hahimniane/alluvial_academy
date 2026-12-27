@@ -9,6 +9,7 @@ import '../services/shift_service.dart';
 import '../services/shift_trade_service.dart';
 import '../services/shift_trading.dart';
 import '../widgets/shift_details_dialog.dart';
+import '../widgets/teacher_clash_widgets.dart';
 
 import 'package:alluwalacademyadmin/core/utils/app_logger.dart';
 import 'package:alluwalacademyadmin/l10n/app_localizations.dart';
@@ -26,6 +27,8 @@ class _AvailableShiftsScreenState extends State<AvailableShiftsScreen> {
 
   String _messageForClaimShiftError(Object e, {bool isDuty = false}) {
     final l10n = AppLocalizations.of(context)!;
+    final clashReason = claimClashRefusalMessage(e);
+    if (clashReason != null) return clashReason;
     if (e is FirebaseFunctionsException) {
       if (isDuty && e.code == 'permission-denied') {
         return l10n.claimShiftErrorLeadersOnly;
@@ -127,93 +130,52 @@ class _AvailableShiftsScreenState extends State<AvailableShiftsScreen> {
 
   Future<void> _handleClaimShift(TeachingShift shift) async {
     // Show confirmation dialog
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            const Icon(Icons.add_task, color: Color(0xff10B981)),
-            const SizedBox(width: 12),
-            Text(
-              AppLocalizations.of(context)!.claimShift,
-              style: GoogleFonts.inter(
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
+      builder: (context) => ClaimShiftConfirmDialog(
+        shift: shift,
+        findClash: (start, end) => ShiftService.findTeacherClash(
+          teacherId: uid,
+          start: start,
+          end: end,
+          excludeShiftId: shift.id,
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              AppLocalizations.of(context)!.confirmClaimShiftMessage,
-              style: GoogleFonts.inter(fontSize: 16),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xffF8FAFC),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xffE2E8F0)),
+        formatTime: (time) => _formatTime(time.toLocal()),
+        details: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: const Color(0xffF8FAFC),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xffE2E8F0)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                shift.displayName,
+                style: GoogleFonts.inter(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    shift.displayName,
-                    style: GoogleFonts.inter(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Subject: ${shift.effectiveSubjectDisplayName}',
-                    style: GoogleFonts.inter(fontSize: 14),
-                  ),
-                  Text(
-                    'Date: ${_formatDate(shift.shiftStart)}',
-                    style: GoogleFonts.inter(fontSize: 14),
-                  ),
-                  Text(
-                    'Time: ${_formatTime(shift.shiftStart)} - ${_formatTime(shift.shiftEnd)}',
-                    style: GoogleFonts.inter(fontSize: 14),
-                  ),
-                ],
+              const SizedBox(height: 8),
+              Text(
+                'Subject: ${shift.effectiveSubjectDisplayName}',
+                style: GoogleFonts.inter(fontSize: 14),
               ),
-            ),
-          ],
+              Text(
+                'Date: ${_formatDate(shift.shiftStart)}',
+                style: GoogleFonts.inter(fontSize: 14),
+              ),
+              Text(
+                'Time: ${_formatTime(shift.shiftStart)} - ${_formatTime(shift.shiftEnd)}',
+                style: GoogleFonts.inter(fontSize: 14),
+              ),
+            ],
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(
-              AppLocalizations.of(context)!.commonCancel,
-              style: GoogleFonts.inter(
-                color: const Color(0xff6B7280),
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xff10B981),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-            ),
-            child: Text(
-              AppLocalizations.of(context)!.claimShift,
-              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
       ),
     );
 

@@ -6791,6 +6791,8 @@
   "notesOptional": "ملاحظات إضافية (اختياري)",
   "notesHint": "أضف أي تفاصيل للمشرف...",
   "rescheduleConflictWarning": "لديك بالفعل حصة أخرى مجدولة في هذا الوقت.",
+  "teacherClashPickDifferentTime": "لديك بالفعل «{className}» في ذلك الوقت ({start} – {end}). اختر وقتًا آخر.",
+  "teacherClashCannotClaim": "لديك بالفعل «{className}» خلال هذه الحصة ({start} – {end})، لذلك لا يمكنك أخذها.",
   "submitRequest": "إرسال الطلب",
   "makeupRequestSubmitted": "تم إرسال طلب التعويض! سيقوم المشرف بمراجعته وجدولته.",
   "rescheduleRequestsTitle": "طلبات التعويض",
