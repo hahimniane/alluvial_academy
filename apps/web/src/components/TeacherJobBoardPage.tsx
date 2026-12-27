@@ -36,6 +36,8 @@ import {
 import { auth, db } from "@/lib/firebase";
 import { blockById, blockRangeLabel, minutesFromDurationLabel, normalizeBlock, sessionFitsBlock, sessionLabel, slotsFor } from "@/lib/enrollmentDomain";
 import { convertTimeSlot, zoneAbbreviation } from "@/lib/timeZoneConvert";
+import { findSlotClash, ownClassOf, type OwnClass } from "@/lib/teacherClash";
+import { fetchTeacherShiftDocs } from "@/lib/teacherShiftQueries";
 import { getCurrentUserRecord, isCurrentUserTeacher } from "@/lib/userRoles";
 import { TeacherAccessPrompt, TeacherShell, openTeacherMobileMenu } from "@/components/TeacherDashboardHome";
 import { tr, dateLocale} from "@/lib/i18n";
@@ -113,6 +115,7 @@ export function TeacherJobBoardPage() {
   const [summary, setSummary] = useState<TeacherSummary>({ displayName: "Teacher", firstName: "Teacher", initials: "TE" });
   // The teacher's own zone, so a family's hours are shown in the teacher's day.
   const [teacherTimezone, setTeacherTimezone] = useState("");
+  const [ownClasses, setOwnClasses] = useState<OwnClass[]>([]);
   const [user, setUser] = useState<User | null>(null);
   const [jobs, setJobs] = useState<JobOpportunity[]>([]);
   const [responses, setResponses] = useState<Record<string, TeacherResponse>>({});
@@ -165,6 +168,13 @@ export function TeacherJobBoardPage() {
             "",
         );
         setAccess("allowed");
+        // The teacher's own coming classes, to flag slots that land on one.
+        // Without them the picker simply flags nothing.
+        void fetchTeacherShiftDocs(nextUser.uid, { daysBack: 1, daysForward: 15 })
+          .then((docs) => {
+            if (mounted) setOwnClasses(docs.map((entry) => ownClassOf(entry.id, entry.data() as Record<string, unknown>)));
+          })
+          .catch(() => undefined);
 
         unsubscribeJobs = onSnapshot(
           collection(db, "job_board"),
@@ -363,6 +373,7 @@ export function TeacherJobBoardPage() {
         <ResponseDialog
           job={activeJob}
           teacherTimezone={teacherTimezone}
+          ownClasses={ownClasses}
           draft={draft}
           error={submitError}
           submitting={submitting}
@@ -608,6 +619,7 @@ function SelectedTimes({ times }: { times: Record<string, string> }) {
 function ResponseDialog({
   job,
   teacherTimezone,
+  ownClasses,
   draft,
   error,
   submitting,
@@ -617,6 +629,7 @@ function ResponseDialog({
 }: {
   job: JobOpportunity;
   teacherTimezone: string;
+  ownClasses: OwnClass[];
   draft: ResponseDraft;
   error: string;
   submitting: boolean;
@@ -662,7 +675,7 @@ function ResponseDialog({
           />
         </label>
 
-        <SlotPicker job={job} teacherTimezone={teacherTimezone} draft={draft} onChange={onChange} />
+        <SlotPicker job={job} teacherTimezone={teacherTimezone} ownClasses={ownClasses} draft={draft} onChange={onChange} />
         <p className="mt-2 text-[11px] leading-5 text-[#64748B]">{tr("Admin will review responses and confirm the final match.")}</p>
         {error ? <p className="mt-3 rounded-lg bg-[#FEE2E2] px-3 py-2 text-sm font-semibold text-[#B91C1C]">{error}</p> : null}
 
@@ -721,11 +734,13 @@ function ClassRoster({ roster }: { roster: { name: string; age: string; level: s
 function SlotPicker({
   job,
   teacherTimezone,
+  ownClasses,
   draft,
   onChange,
 }: {
   job: JobOpportunity;
   teacherTimezone: string;
+  ownClasses: OwnClass[];
   draft: ResponseDraft;
   onChange: (draft: ResponseDraft) => void;
 }) {
@@ -738,6 +753,20 @@ function SlotPicker({
   );
   const needed = job.sessionsPerWeek;
   const required = sessionFitsBlock(block, job.sessionMinutes);
+  // Each slot read as the weekly class it would become, against the classes
+  // the teacher already has. A clash is a warning: the slot can still be picked.
+  const clashes = useMemo(() => {
+    const now = new Date();
+    const found = new Map<string, string>();
+    for (const slot of slots) {
+      const hit = findSlotClash(ownClasses, job.days, slot, familyTz, now);
+      if (hit && hit.clash.start && hit.clash.end) {
+        found.set(slot, slotClashNotice(slot, hit.clash.title ?? "", hit.clash.start, hit.clash.end, teacherTimezone));
+      }
+    }
+    return found;
+  }, [slots, ownClasses, job.days, familyTz, teacherTimezone]);
+  const pickedClashes = draft.rankedSlots.filter((slot) => clashes.has(slot));
 
   const toggle = (slot: string) => {
     const ranked = draft.rankedSlots.includes(slot)
@@ -787,6 +816,7 @@ function SlotPicker({
         {slots.map((slot) => {
           const rank = draft.rankedSlots.indexOf(slot);
           const picked = rank >= 0;
+          const clashing = clashes.has(slot);
           return (
             <button
               key={slot}
@@ -795,8 +825,12 @@ function SlotPicker({
               onClick={() => toggle(slot)}
               className={`inline-flex items-center gap-1.5 rounded-lg border-[1.5px] px-2.5 py-1.5 text-xs transition ${
                 picked
-                  ? "border-[#10B981] bg-[#D1FAE5] font-bold text-[#065F46]"
-                  : "border-[#E2E8F0] bg-white font-medium text-[#475569] hover:bg-slate-50"
+                  ? clashing
+                    ? "border-[#F59E0B] bg-[#FEF3C7] font-bold text-[#92400E]"
+                    : "border-[#10B981] bg-[#D1FAE5] font-bold text-[#065F46]"
+                  : clashing
+                    ? "border-[#FCD34D] bg-[#FFFBEB] font-medium text-[#475569] hover:bg-[#FEF3C7]"
+                    : "border-[#E2E8F0] bg-white font-medium text-[#475569] hover:bg-slate-50"
               }`}
             >
               {picked ? (
@@ -811,11 +845,22 @@ function SlotPicker({
                     {convert(slot)} {tr("your time")}
                   </span>
                 ) : null}
+                {clashing ? (
+                  <span className="block text-[10px] font-semibold text-[#B45309]">{tr("You have a class then")}</span>
+                ) : null}
               </span>
             </button>
           );
         })}
       </div>
+
+      {pickedClashes.length > 0 ? (
+        <div role="alert" className="mt-2.5 grid gap-1 rounded-lg border border-[#FCD34D] bg-[#FFFBEB] px-3 py-2">
+          {pickedClashes.map((slot) => (
+            <p key={slot} className="text-[11px] font-semibold leading-5 text-[#92400E]">{clashes.get(slot)}</p>
+          ))}
+        </div>
+      ) : null}
 
       {draft.rankedSlots.length > 0 ? (
         <div className="mt-3">
@@ -1017,6 +1062,25 @@ async function withdrawTeacherFromJob(jobId: string, user: User) {
       message: `${teacherName} has withdrawn from teaching ${stringValue(jobData.studentName) || "Student"} (${stringValue(jobData.subject) || "Subject"}). Job is now re-open.`,
       action_required: false,
     });
+  });
+}
+
+/** One line telling the teacher which of their classes a picked slot lands on, in their own time. */
+function slotClashNotice(slot: string, title: string, start: Date, end: Date, teacherTimezone: string) {
+  const inZone = (options: Intl.DateTimeFormatOptions, date: Date) => {
+    try {
+      return new Intl.DateTimeFormat(dateLocale(), { ...options, timeZone: teacherTimezone || undefined }).format(date);
+    } catch {
+      return new Intl.DateTimeFormat(dateLocale(), options).format(date);
+    }
+  };
+  const clock = (date: Date) => inZone({ hour: "numeric", minute: "2-digit" }, date);
+  return tr('You already have "{class}" on {day} ({start} – {end}), which overlaps {slot}.', {
+    class: title || tr("another class"),
+    day: inZone({ weekday: "long" }, start),
+    start: clock(start),
+    end: clock(end),
+    slot,
   });
 }
 
