@@ -7369,6 +7369,8 @@
   "rescheduleConflictWarning": "Vous avez déjà un autre cours prévu à cette heure-là.",
   "teacherClashPickDifferentTime": "Vous avez déjà « {className} » à cette heure-là ({start} – {end}). Choisissez une autre heure.",
   "teacherClashCannotClaim": "Vous avez déjà « {className} » pendant ce cours ({start} – {end}), vous ne pouvez donc pas le prendre.",
+  "jobSlotClashChip": "Vous avez un cours à cette heure-là",
+  "jobSlotClashNotice": "Vous avez déjà « {className} » le {day} ({start} – {end}), ce qui chevauche {slot}.",
   "submitRequest": "Envoyer la demande",
   "makeupRequestSubmitted": "Rattrapage demandé ! L'administrateur va l'examiner et le programmer.",
   "rescheduleRequestsTitle": "Demandes de rattrapage",

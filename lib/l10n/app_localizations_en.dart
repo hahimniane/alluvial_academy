@@ -18516,6 +18516,15 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get jobSlotClashChip => 'You have a class then';
+
+  @override
+  String jobSlotClashNotice(
+      String className, String day, String start, String end, String slot) {
+    return 'You already have \"$className\" on $day ($start – $end), which overlaps $slot.';
+  }
+
+  @override
   String get submitRequest => 'Submit Request';
 
   @override

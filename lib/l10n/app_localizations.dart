@@ -33562,6 +33562,19 @@ abstract class AppLocalizations {
   /// **'You already have \"{className}\" during this class ({start} – {end}), so you can\'t claim it.'**
   String teacherClashCannotClaim(String className, String start, String end);
 
+  /// No description provided for @jobSlotClashChip.
+  ///
+  /// In en, this message translates to:
+  /// **'You have a class then'**
+  String get jobSlotClashChip;
+
+  /// No description provided for @jobSlotClashNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'You already have \"{className}\" on {day} ({start} – {end}), which overlaps {slot}.'**
+  String jobSlotClashNotice(
+      String className, String day, String start, String end, String slot);
+
   /// No description provided for @submitRequest.
   ///
   /// In en, this message translates to:
