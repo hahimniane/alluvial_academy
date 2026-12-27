@@ -346,8 +346,11 @@ class _AuditClassLogTabState extends State<AuditClassLogTab> {
     final s = row.statusRaw.toLowerCase();
     final isMissed = s.contains('missed');
     final bg = isMissed ? const Color(0xFFFFF1F2) : Colors.white;
-    final statusColor =
-        isMissed ? const Color(0xFFDC2626) : const Color(0xFF16A34A);
+    final statusColor = row.isDoubleBooked
+        ? const Color(0xFF64748B)
+        : isMissed
+            ? const Color(0xFFDC2626)
+            : const Color(0xFF16A34A);
     final dateStr = row.shiftStart != null
         ? DateFormat('MMM d, yyyy').format(row.shiftStart!)
         : '—';
@@ -494,7 +497,11 @@ class _AuditClassLogTabState extends State<AuditClassLogTab> {
               borderRadius: BorderRadius.circular(999),
             ),
             child: Text(
-              isMissed ? '✗ Missed' : '✓ Done',
+              row.isDoubleBooked
+                  ? 'Double-booked'
+                  : isMissed
+                      ? '✗ Missed'
+                      : '✓ Done',
               style: GoogleFonts.inter(
                 fontSize: 10,
                 fontWeight: FontWeight.w600,

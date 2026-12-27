@@ -12,8 +12,10 @@ import {
   approveCheck,
   auditDateLabel,
   auditDetailedMessage,
+  auditMonthClosesAt,
   auditMonthIsOver,
   auditMonthOpeningDay,
+  auditsBehindTheirMonth,
   auditNotificationBody,
   auditStatusOf,
   ceoFieldsWrite,
@@ -39,6 +41,7 @@ import {
   teacherAuditsCsv,
   teacherUidFromStoredAudit,
   totalPaymentLabel,
+  unauditedTeachers,
   unresolvedAdminIds,
   withResolvedNames,
   amountFieldText,
@@ -295,4 +298,58 @@ test("an audit month closes when the next one starts in New York", () => {
   assert.equal(auditMonthIsOver("2026-11", new Date("2026-12-20T12:00:00Z")), true);
   assert.equal(auditMonthIsOver("", new Date("2026-12-20T12:00:00Z")), true);
   assert.deepEqual(auditMonthOpeningDay("2026-12"), new Date(2027, 0, 1));
+});
+
+test("a month closes at midnight in New York, summer or winter time", () => {
+  // December ends in winter time (UTC-5); October ends the night before the
+  // clocks go back, still in summer time (UTC-4).
+  assert.equal(auditMonthClosesAt("2026-12")?.toISOString(), "2027-01-01T05:00:00.000Z");
+  assert.equal(auditMonthClosesAt("2026-10")?.toISOString(), "2026-11-01T04:00:00.000Z");
+  assert.equal(auditMonthClosesAt("2026-03")?.toISOString(), "2026-04-01T04:00:00.000Z");
+  assert.equal(auditMonthClosesAt("next month"), null);
+});
+
+test("an audit worked out before its month ended is behind, until it is approved", () => {
+  const stamp = (iso: string) => ({ toDate: () => new Date(iso) });
+  const audit = (id: string, over: Record<string, unknown>) => parseTeacherAudit(teacherDoc({ yearMonth: "2026-11", status: "coachSubmitted", ...over }), `${id}_2026-11`);
+  const now = new Date("2026-12-27T15:00:00Z");
+  const list = [
+    // Generated on the last morning of the month: that day's classes are missing.
+    audit("early", { userId: "early", metricsComputedAt: stamp("2026-11-30T15:00:00Z") }),
+    // Worked out again after the month ended.
+    audit("fresh", { userId: "fresh", metricsComputedAt: stamp("2026-12-01T06:00:00Z") }),
+    // Approved audits are worked out again at approval and are left alone.
+    audit("paid", { userId: "paid", status: "completed", metricsComputedAt: stamp("2026-11-30T15:00:00Z") }),
+    // No calculation time recorded: a review in the new month moved
+    // lastUpdated, which says nothing about when the hours were worked out.
+    audit("reviewed", { userId: "reviewed", lastUpdated: stamp("2026-12-06T00:00:00Z") }),
+  ];
+  assert.deepEqual(auditsBehindTheirMonth(list, now).map((a) => a.teacherId), ["early", "reviewed"]);
+  // While the month is still running nothing is behind: classes are still to come.
+  assert.deepEqual(auditsBehindTheirMonth(list, new Date("2026-11-30T20:00:00Z")), []);
+});
+
+test("teachers with clocked hours and no audit come from the pay check, until they have one", () => {
+  const report = {
+    ranAt: "2026-12-21T13:00:00.000Z",
+    months: [
+      { yearMonth: "2026-10", mismatches: [{ uid: "october", name: "October Only", clocked: 3, audited: null }] },
+      {
+        yearMonth: "2026-11",
+        mismatches: [
+          { uid: "short", name: "Has Audit", clocked: 10, audited: 8, gap: 2 },
+          { uid: "none_small", name: "Small Gap", clocked: 5.23, audited: null },
+          { uid: "none_big", name: "Big Gap", clocked: 7.58, audited: null },
+          { uid: "gone", name: "gone (deleted account)", clocked: 4, audited: null },
+          { uid: "since", name: "Since Generated", clocked: 6, audited: null },
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(unauditedTeachers(report, "2026-11", new Set(["since"])), [
+    { teacherId: "none_big", name: "Big Gap", hours: 7.58 },
+    { teacherId: "none_small", name: "Small Gap", hours: 5.23 },
+  ]);
+  assert.deepEqual(unauditedTeachers(report, "2026-12", new Set()), []);
+  assert.deepEqual(unauditedTeachers(null, "2026-11", new Set()), []);
 });

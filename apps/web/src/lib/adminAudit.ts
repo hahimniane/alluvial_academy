@@ -873,6 +873,75 @@ export function auditMonthIsOver(yearMonth: string, now: Date = new Date()): boo
   return `${part("year")}-${part("month")}` > yearMonth;
 }
 
+/** Dart AuditMonth.closesAt: the first moment after the month, in New York. Null for an unreadable month. */
+export function auditMonthClosesAt(yearMonth: string): Date | null {
+  if (!/^\d{4}-\d{2}$/.test(yearMonth)) return null;
+  const [year, month] = yearMonth.split("-").map(Number);
+  // Midnight on the 1st read as UTC, then moved by New York's offset at that
+  // moment. The clocks change at 2 a.m., never between the evening before and
+  // midnight, so the offset read here is the one in force at midnight.
+  const guess = Date.UTC(year, month, 1);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(new Date(guess));
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? "0");
+  const localAsUtc = Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"), part("second"));
+  return new Date(guess - (localAsUtc - guess));
+}
+
+/** Statuses Finance pays from (functions/utils/finance_math.js). They are worked out again at approval. */
+const APPROVED_STATUSES: readonly AuditStatus[] = ["ceoApproved", "completed"];
+
+/**
+ * Audits whose hours were last worked out before their month ended, so the
+ * month's last classes are not in them yet. A teacher was short a whole day's
+ * classes this way: the audit was generated on the last morning of the month
+ * and nothing worked it out again.
+ *
+ * Only the calculation time counts. `lastUpdated` also moves when somebody
+ * reviews the audit or writes in its chat, so an audit touched in the new
+ * month would look current while its hours were still the old ones. An audit
+ * that does not record when it was calculated is treated as behind: working
+ * it out again costs nothing and records the time.
+ */
+export function auditsBehindTheirMonth(audits: readonly TeacherAudit[], now: Date = new Date()): TeacherAudit[] {
+  return audits.filter((a) => {
+    if (APPROVED_STATUSES.includes(a.status)) return false;
+    const closes = auditMonthClosesAt(a.yearMonth);
+    if (!closes || now.getTime() < closes.getTime()) return false;
+    return a.metricsComputedAt === null || a.metricsComputedAt.getTime() < closes.getTime();
+  });
+}
+
+export type UnauditedTeacher = { teacherId: string; name: string; hours: number };
+
+/**
+ * Teachers the pay check (functions/handlers/pay_integrity.js) found with
+ * clocked hours in the month and no audit, who still have none. Without an
+ * audit a teacher never reaches Finance, so nobody is asked to pay them.
+ */
+export function unauditedTeachers(report: unknown, yearMonth: string, auditedIds: ReadonlySet<string>): UnauditedTeacher[] {
+  if (!isRecord(report) || !Array.isArray(report.months)) return [];
+  const month = report.months.find((m) => isRecord(m) && m.yearMonth === yearMonth);
+  if (!isRecord(month) || !Array.isArray(month.mismatches)) return [];
+  const out: UnauditedTeacher[] = [];
+  for (const row of month.mismatches) {
+    if (!isRecord(row) || (row.audited !== null && row.audited !== undefined)) continue;
+    const teacherId = str(row.uid).trim();
+    const name = str(row.name).trim();
+    if (!teacherId || auditedIds.has(teacherId) || name.endsWith("(deleted account)")) continue;
+    out.push({ teacherId, name: name || teacherId, hours: dbl(row.clocked) });
+  }
+  return out.sort((a, b) => b.hours - a.hours);
+}
+
 /** First day of the month after it, as a plain calendar day. */
 export function auditMonthOpeningDay(yearMonth: string): Date {
   const [year, month] = yearMonth.split("-").map(Number);

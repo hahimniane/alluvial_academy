@@ -11,6 +11,7 @@ import { auth, db } from "@/lib/firebase";
 import { getCurrentUserRecord, isCurrentUserTeacher } from "@/lib/userRoles";
 import { tr, dateLocale} from "@/lib/i18n";
 import { readPenaltyEntries } from "@/lib/finance/penaltyEntries";
+import { isDoubleBookedStatus } from "@/lib/adminAuditPay";
 
 type AccessState = "checking" | "signedOut" | "allowed" | "denied";
 type AuditData = Record<string, unknown> & { id: string };
@@ -169,7 +170,7 @@ function RateCard({ label, value, weight }: { label: string; value: number; weig
 
 function DetailTable({ tab, audit }: { tab: Exclude<Tab, "Overview">; audit: AuditData }) {
   const rows = tab === "Classes" ? arrayValue(audit.detailedShifts) : tab === "Clock-ins" ? arrayValue(audit.detailedTimesheets) : arrayValue(audit.detailedForms);
-  return <section className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white"><div className="border-b border-[#E2E8F0] px-5 py-4"><h2 className="font-extrabold text-[#111827]">{tab}</h2></div>{rows.length ? <div className="divide-y divide-[#E2E8F0]">{rows.map((raw, index) => { const row = objectValue(raw); const title = stringValue(row.title ?? row.shift_name ?? row.formTitle ?? row.form_title ?? row.subject) || `${tab.slice(0, -1)} ${index + 1}`; const status = stringValue(row.status ?? row.clock_status) || "Recorded"; const date = dateLabel(row.shift_start ?? row.created_at ?? row.submittedAt ?? row.clock_in_time); return <div key={index} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"><div><p className="font-bold text-[#334155]">{title}</p><p className="text-sm text-[#64748B]">{date || "Date unavailable"}</p></div><span className="rounded-full bg-[#F1F5F9] px-3 py-1 text-xs font-bold capitalize text-[#475569]">{status}</span></div>; })}</div> : <p className="p-8 text-center text-[#64748B]">{tr("No")} {tab.toLowerCase()} {tr("recorded for this month.")}</p>}</section>;
+  return <section className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white"><div className="border-b border-[#E2E8F0] px-5 py-4"><h2 className="font-extrabold text-[#111827]">{tab}</h2></div>{rows.length ? <div className="divide-y divide-[#E2E8F0]">{rows.map((raw, index) => { const row = objectValue(raw); const title = stringValue(row.title ?? row.shift_name ?? row.formTitle ?? row.form_title ?? row.subject) || `${tab.slice(0, -1)} ${index + 1}`; const rawStatus = stringValue(row.status ?? row.clock_status) || "Recorded"; const status = isDoubleBookedStatus(rawStatus) ? tr("Same time as another class") : rawStatus; const date = dateLabel(row.shift_start ?? row.created_at ?? row.submittedAt ?? row.clock_in_time); return <div key={index} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"><div><p className="font-bold text-[#334155]">{title}</p><p className="text-sm text-[#64748B]">{date || "Date unavailable"}</p></div><span className="rounded-full bg-[#F1F5F9] px-3 py-1 text-xs font-bold capitalize text-[#475569]">{status}</span></div>; })}</div> : <p className="p-8 text-center text-[#64748B]">{tr("No")} {tab.toLowerCase()} {tr("recorded for this month.")}</p>}</section>;
 }
 
 function EmptyReport({ month }: { month: string }) { return <div className="grid min-h-80 place-items-center rounded-3xl border border-dashed border-[#CBD5E1] bg-white p-8 text-center"><div><BarChart3 className="mx-auto text-[#CBD5E1]" size={60} /><h2 className="mt-4 text-lg font-extrabold text-[#334155]">{tr("No audit data for")} {monthLabel(month)}</h2><p className="mt-2 text-sm text-[#64748B]">{tr("Your performance data will appear here when a monthly report is available.")}</p></div></div>; }
@@ -213,7 +214,7 @@ function exportAuditCsv(audit: AuditData) {
     rows.push([
       csvDate(shift.shift_start ?? shift.shiftStart ?? shift.start_time),
       stringValue(shift.title ?? shift.shift_name ?? shift.subject) || "Teaching Session",
-      stringValue(shift.status) || "scheduled",
+      isDoubleBookedStatus(shift.status) ? "double-booked" : stringValue(shift.status) || "scheduled",
       scheduledHours(shift).toFixed(2),
       workedHours.toFixed(2),
       shiftTimesheets.reduce((sum, item) => sum + numberValue(item.pay ?? item.payment ?? item.total_pay ?? item.totalPay), 0).toFixed(2),

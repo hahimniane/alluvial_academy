@@ -2260,6 +2260,7 @@ export const FR: Record<string, string> = {
   "Approve pay": "Approuver le salaire",
   "Approved by {name} on {date}: {amount}": "Approuvé par {name} le {date} : {amount}",
   "Audit Management": "Gestion de l'audit",
+  "Same time as another class": "Même horaire qu'un autre cours",
   "Audit summary copied to clipboard": "Résumé d'audit copié dans le presse-papiers",
   "Audits could not be loaded.": "Les audits n'ont pas pu être chargés.",
   "Bonus (monthly, USD)": "Prime (mensuelle, USD)",

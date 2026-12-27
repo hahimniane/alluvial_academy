@@ -1,12 +1,18 @@
 /**
- * Weekly proof that what teachers clocked is what their audits pay.
+ * Daily proof that what teachers clocked is what their audits pay.
  *
  * For each of the last months, every teacher's approved timesheet hours are
  * compared with the worked hours stored on their audit. A gap larger than
  * six minutes, or an audit missing for a teacher who clocked time, is a pay
- * problem — whatever caused it — and admins are emailed the list the same
- * morning. This is the tripwire for the class of bug where a month's early
- * classes dropped out of the audit after the 60-day archival.
+ * problem — whatever caused it. This is the tripwire for the class of bug
+ * where a month's early classes dropped out of the audit after the 60-day
+ * archival.
+ *
+ * The check runs every morning so the Audit screen, which reads the latest
+ * report to list teachers with clocked hours and no audit, is never a week
+ * behind: a month that ended on a Tuesday is checked on the Wednesday.
+ * Admins are still emailed once a week, on Monday — the same list every
+ * morning is a list nobody opens.
  */
 const admin = require('firebase-admin');
 const {onSchedule} = require('firebase-functions/v2/scheduler');
@@ -220,7 +226,7 @@ const reportHtml = (report) => {
     ${short.length ? `
       <p><strong>${short.length} teacher-month${short.length === 1 ? '' : 's'} clocked hours the audit does not pay for</strong> (${period}). Someone may be owed this time:</p>
       ${table(short)}
-      <p>Open the Audit screen, recompute the month for these teachers, and check the timesheet review if the gap remains. A teacher paid on the audit figure is paid on the smaller number until this is resolved.</p>`
+      <p>Open the Audit screen for that month. It lists the audits worked out before the month ended and the teachers who have no audit, with a button that updates them. Check the timesheet review if a gap remains. A teacher paid on the audit figure is paid on the smaller number until this is resolved.</p>`
     : `<p>No teacher clocked hours their audit fails to pay for in ${period}. Nothing to act on.</p>`}
     ${extra.length ? `
       <p style="margin-top:28px;color:#64748B"><strong>For information only —</strong> ${extra.length} teacher-month${extra.length === 1 ? '' : 's'} where the audit pays more than was clocked. Approved forms and attestations add hours that were never clocked, so this is usually expected rather than an error:</p>
@@ -250,17 +256,22 @@ const emailAdmins = async (db, report) => {
   return to.length;
 };
 
+/** The weekly email goes out on Monday, New York time. */
+const isEmailDay = (now = new Date()) => DateTime.fromJSDate(now, {zone: ZONE}).weekday === 1;
+
 const checkPayIntegrity = onSchedule(
-  {schedule: '0 8 * * 1', timeZone: ZONE, memory: '512MiB', timeoutSeconds: 540},
+  {schedule: '0 8 * * *', timeZone: ZONE, memory: '512MiB', timeoutSeconds: 540},
   async () => {
     const db = admin.firestore();
     const report = await runPayIntegrityCheck(db);
     await db.collection('pay_integrity_reports').doc(report.ranAt.slice(0, 10)).set(report);
-    if (report.total > 0) {
+    if (report.total === 0) {
+      console.log('checkPayIntegrity: all teacher-months match');
+    } else if (isEmailDay()) {
       const sent = await emailAdmins(db, report);
       console.log(`checkPayIntegrity: ${report.total} mismatches, emailed ${sent} admins`);
     } else {
-      console.log('checkPayIntegrity: all teacher-months match');
+      console.log(`checkPayIntegrity: ${report.total} mismatches recorded; the email goes out on Monday`);
     }
   },
 );
@@ -270,6 +281,7 @@ module.exports = {
   _compareMonth: compareMonth,
   _hoursOf: hoursOf,
   _recentMonths: recentMonths,
+  _isEmailDay: isEmailDay,
   _runPayIntegrityCheck: runPayIntegrityCheck,
   _teachersAmong: teachersAmong,
   _reportHtml: reportHtml,

@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/teacher_audit_full.dart';
+import '../../../core/audit/double_booked_classes.dart';
 import '../../../core/utils/shift_session_aggregator.dart';
 
 class AuditClassLogRow {
@@ -42,6 +43,10 @@ class AuditClassLogRow {
     this.lessonCovered = '',
     this.sessionQuality = '',
   });
+
+  /// The class shared its hour with another class of the same teacher, so it
+  /// is listed but is not an absence.
+  bool get isDoubleBooked => statusRaw == kAuditStatusDoubleBooked;
 }
 
 class AuditActivityTotals {
@@ -257,6 +262,7 @@ class AuditClassLogRowBuilder {
     final s = row.statusRaw.toLowerCase();
     if (s.contains('miss')) return false;
     if (s.contains('cancel')) return false;
+    if (row.isDoubleBooked) return false;
     if (row.finalPayment.abs() > eps) return false;
     if (row.workedHours > eps) return false;
     if (row.formHours > eps) return false;

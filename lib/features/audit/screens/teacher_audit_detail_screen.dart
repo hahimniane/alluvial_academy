@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/teacher_audit_full.dart';
 import '../services/teacher_audit_service.dart';
 import '../../../core/constants/penalty_reasons.dart';
+import '../../../core/audit/double_booked_classes.dart';
 import '../../chat/models/chat_user.dart';
 import '../../chat/screens/chat_screen.dart';
 import '../../chat/screens/chat_page.dart';
@@ -1106,16 +1107,21 @@ class _ClassesTabState extends State<_ClassesTab> {
         status == 'fullyCompleted' ||
         status == 'partiallyCompleted';
     final isMissed = status == 'missed';
+    final isDoubleBooked = status == kAuditStatusDoubleBooked;
     final statusColor = isDone
         ? _green
         : isMissed
             ? _red
-            : _orange;
+            : isDoubleBooked
+                ? _slate
+                : _orange;
     final statusBg = isDone
         ? const Color(0xFFDCFCE7)
         : isMissed
             ? const Color(0xFFFEE2E2)
-            : const Color(0xFFFEF3C7);
+            : isDoubleBooked
+                ? const Color(0xFFF1F5F9)
+                : const Color(0xFFFEF3C7);
 
     return Column(
       children: [
@@ -1139,7 +1145,9 @@ class _ClassesTabState extends State<_ClassesTab> {
                     ? Icons.check
                     : isMissed
                         ? Icons.close
-                        : Icons.schedule,
+                        : isDoubleBooked
+                            ? Icons.content_copy
+                            : Icons.schedule,
                 size: 20,
                 color: statusColor),
           ),
@@ -1160,6 +1168,14 @@ class _ClassesTabState extends State<_ClassesTab> {
                     : '—',
                 style: GoogleFonts.inter(fontSize: 11, color: _slate),
               ),
+              if (isDoubleBooked) ...[
+                const SizedBox(height: 2),
+                Text(
+                  'Same time as another of your classes. Not counted as missed.',
+                  style:
+                      GoogleFonts.inter(fontSize: 11, color: Color(0xFF94A3B8)),
+                ),
+              ],
               if (shift['fromShiftTrade'] == true) ...[
                 const SizedBox(height: 2),
                 Text(
