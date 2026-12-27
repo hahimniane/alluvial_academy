@@ -16,6 +16,9 @@ class TeacherShiftCalendar extends StatefulWidget {
   final DateTime? initialDisplayDate;
   final CalendarView initialView;
 
+  /// The classes whose pause request is still waiting for an admin.
+  final Set<String> pauseRequestedIds;
+
   const TeacherShiftCalendar({
     super.key,
     required this.shifts,
@@ -23,6 +26,7 @@ class TeacherShiftCalendar extends StatefulWidget {
     this.onClockIn,
     this.initialDisplayDate,
     this.initialView = CalendarView.week,
+    this.pauseRequestedIds = const <String>{},
   });
 
   @override
@@ -542,6 +546,12 @@ class _TeacherShiftCalendarState extends State<TeacherShiftCalendar> {
                         child: const Icon(Icons.swap_horiz,
                             size: 12, color: Colors.white),
                       ),
+                    if (_pauseMarkerLabel(context, shift) != null)
+                      Tooltip(
+                        message: _pauseMarkerLabel(context, shift)!,
+                        child: const Icon(Icons.pause_circle_outline,
+                            size: 12, color: Colors.white),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 2),
@@ -610,8 +620,43 @@ class _TeacherShiftCalendarState extends State<TeacherShiftCalendar> {
     );
   }
 
+  /// "Paused" for a class an approved request paused, "Pause requested" for
+  /// one still waiting for an admin, nothing otherwise.
+  String? _pauseMarkerLabel(BuildContext context, TeachingShift shift) {
+    final l10n = AppLocalizations.of(context);
+    if (shift.isPaused) return l10n?.shiftStatusPaused ?? 'Paused';
+    if (widget.pauseRequestedIds.contains(shift.id)) {
+      return l10n?.pauseRequestedChip ?? 'Pause requested';
+    }
+    return null;
+  }
+
+  /// Marks a class that is paused or waiting for an admin to pause it.
+  Widget _buildPauseMarker(String label, {required double fontSize}) {
+    return _buildMarker(
+      icon: Icons.pause_circle_outline,
+      label: label,
+      color: const Color(0xFFB45309),
+      fontSize: fontSize,
+    );
+  }
+
   /// Marks a class or duty its holder has offered to others.
   Widget _buildOfferedMarker(BuildContext context, {required double fontSize}) {
+    return _buildMarker(
+      icon: Icons.swap_horiz,
+      label: AppLocalizations.of(context)?.shiftOfferedChip ?? 'Offered',
+      color: const Color(0xFF7C3AED),
+      fontSize: fontSize,
+    );
+  }
+
+  Widget _buildMarker({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required double fontSize,
+  }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
@@ -621,18 +666,17 @@ class _TeacherShiftCalendarState extends State<TeacherShiftCalendar> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.swap_horiz,
-              size: fontSize + 2, color: const Color(0xFF7C3AED)),
+          Icon(icon, size: fontSize + 2, color: color),
           const SizedBox(width: 2),
           Flexible(
             child: Text(
-              AppLocalizations.of(context)?.shiftOfferedChip ?? 'Offered',
+              label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: GoogleFonts.inter(
                 fontSize: fontSize,
                 fontWeight: FontWeight.w700,
-                color: const Color(0xFF7C3AED),
+                color: color,
               ),
             ),
           ),
@@ -968,6 +1012,13 @@ class _TeacherShiftCalendarState extends State<TeacherShiftCalendar> {
                     if (shift.isPublished) ...[
                       const SizedBox(height: 4),
                       _buildOfferedMarker(context, fontSize: 11),
+                    ],
+                    if (_pauseMarkerLabel(context, shift) != null) ...[
+                      const SizedBox(height: 4),
+                      _buildPauseMarker(
+                        _pauseMarkerLabel(context, shift)!,
+                        fontSize: 11,
+                      ),
                     ],
                   ],
                 ),

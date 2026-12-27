@@ -6,8 +6,11 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:intl/intl.dart';
 import 'package:alluwalacademyadmin/features/shift_management/models/teaching_shift.dart';
 import 'package:alluwalacademyadmin/features/shift_management/enums/shift_enums.dart';
+import 'package:alluwalacademyadmin/features/shift_management/services/pause_request_service.dart';
+import 'package:alluwalacademyadmin/features/shift_management/services/pause_requests.dart';
 import 'package:alluwalacademyadmin/features/shift_management/services/shift_trade_service.dart';
 import 'package:alluwalacademyadmin/features/shift_management/services/shift_trading.dart';
+import 'package:alluwalacademyadmin/features/shift_management/widgets/pause_request_widgets.dart';
 import '../../../core/widgets/timezone_selector_field.dart';
 import 'package:alluwalacademyadmin/core/utils/app_logger.dart';
 import 'package:alluwalacademyadmin/l10n/app_localizations.dart';
@@ -16,15 +19,31 @@ import 'package:alluwalacademyadmin/l10n/app_localizations.dart';
 class ReportScheduleIssueDialog extends StatefulWidget {
   final TeachingShift shift;
 
-  /// Finds the days of a recurring class that can be offered together.
-  /// Tests pass their own; the app looks them up.
+  /// Finds the days of a recurring class that can be offered or paused
+  /// together. Tests pass their own; the app looks them up.
   final Future<List<TeachingShift>> Function(TeachingShift opened)?
       offerChoicesLoader;
+
+  /// Opens straight on "Ask to pause this class".
+  final bool startOnPause;
+
+  /// The classes whose pause request is still waiting for an admin.
+  final Set<String> pausePendingIds;
+
+  /// Sends the pause request. Tests pass their own; the app calls the server.
+  final Future<void> Function({
+    required List<String> shiftIds,
+    required String reasonCategory,
+    required String notes,
+  })? pauseRequester;
 
   const ReportScheduleIssueDialog({
     super.key,
     required this.shift,
     this.offerChoicesLoader,
+    this.startOnPause = false,
+    this.pausePendingIds = const <String>{},
+    this.pauseRequester,
   });
 
   @override
@@ -47,20 +66,63 @@ class _ReportScheduleIssueDialogState extends State<ReportScheduleIssueDialog> {
   bool _offerChoicesLoading = false;
   bool _offerChoicesLoaded = false;
 
+  // Asking for a pause: the days ticked and the reason chosen.
+  Set<String> _pauseTicked = <String>{};
+  String? _pauseReason;
+
   bool get _isDuty => ShiftTrading.isLeadershipDuty(widget.shift);
 
   bool get _isSeries => (widget.shift.templateId?.trim() ?? '').isNotEmpty;
 
+  bool get _canAskPause => PauseRequests.canRequestPause(
+        status: widget.shift.status,
+        start: widget.shift.shiftStart,
+        waiting: widget.pausePendingIds.contains(widget.shift.id),
+      );
+
+  List<PauseDay> get _pauseDays => PauseRequests.pauseDays(
+        opened: widget.shift,
+        candidates: _offerChoices,
+        requested: widget.pausePendingIds,
+      );
+
+  List<String> get _pauseIds =>
+      PauseRequests.selection(_pauseDays, _pauseTicked);
+
+  bool get _pauseReady =>
+      _pauseIds.isNotEmpty &&
+      _pauseReason != null &&
+      (_pauseReason != 'other' || _notesController.text.trim().isNotEmpty);
+
   @override
   void initState() {
     super.initState();
+    _pauseTicked = {widget.shift.id};
+    _notesController.addListener(_onNotesChanged);
+    if (widget.startOnPause && _canAskPause) {
+      _issueType = 'pause';
+      _offerChoices = [widget.shift];
+      _offerTicked = ShiftTrading.pickOnlyThis(widget.shift);
+      if (_isSeries) {
+        _offerChoicesLoading = true;
+        _fetchOfferChoices();
+      } else {
+        _offerChoicesLoaded = true;
+      }
+    }
     _loadCurrentTimezone();
   }
 
   @override
   void dispose() {
+    _notesController.removeListener(_onNotesChanged);
     _notesController.dispose();
     super.dispose();
+  }
+
+  /// A pause for "Other" needs notes, so Submit follows what is typed.
+  void _onNotesChanged() {
+    if (mounted && _issueType == 'pause') setState(() {});
   }
 
   Future<void> _loadCurrentTimezone() async {
@@ -93,6 +155,10 @@ class _ReportScheduleIssueDialogState extends State<ReportScheduleIssueDialog> {
       _offerChoices = [widget.shift];
       _offerTicked = ShiftTrading.pickOnlyThis(widget.shift);
     });
+    await _fetchOfferChoices();
+  }
+
+  Future<void> _fetchOfferChoices() async {
     final loader =
         widget.offerChoicesLoader ?? ShiftTradeService.seriesOfferChoices;
     final choices =
@@ -105,11 +171,14 @@ class _ReportScheduleIssueDialogState extends State<ReportScheduleIssueDialog> {
     });
   }
 
-  String _offerDayLabel(TeachingShift shift) {
+  String _offerDayLabel(TeachingShift shift) =>
+      _dayLabel(shift.shiftStart, shift.shiftEnd);
+
+  String _dayLabel(DateTime start, DateTime end) {
     final locale = AppLocalizations.of(context)!.localeName;
-    final day = DateFormat('EEE, MMM d', locale).format(shift.shiftStart);
-    final from = DateFormat.jm(locale).format(shift.shiftStart);
-    final to = DateFormat.jm(locale).format(shift.shiftEnd);
+    final day = DateFormat('EEE, MMM d', locale).format(start);
+    final from = DateFormat.jm(locale).format(start);
+    final to = DateFormat.jm(locale).format(end);
     return '$day · $from – $to';
   }
 
@@ -237,6 +306,47 @@ class _ReportScheduleIssueDialogState extends State<ReportScheduleIssueDialog> {
     return offeredCount > 0;
   }
 
+  /// Asks an admin to pause the ticked days. Nothing changes until an admin
+  /// approves, so the class stays on the schedule.
+  Future<void> _submitPause() async {
+    final l10n = AppLocalizations.of(context)!;
+    final reason = _pauseReason;
+    final ids = _pauseIds;
+    if (reason == null || !_pauseReady) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+
+    setState(() => _isLoading = true);
+    try {
+      final send = widget.pauseRequester ?? PauseRequestService.request;
+      await send(
+        shiftIds: ids,
+        reasonCategory: reason,
+        notes: _notesController.text.trim(),
+      );
+    } catch (e) {
+      AppLogger.error('Error asking for a pause: $e');
+      if (mounted) setState(() => _isLoading = false);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            PauseRequestService.serverMessage(e) ?? l10n.pauseRequestNotSent,
+          ),
+          backgroundColor: Colors.red,
+          duration: const Duration(seconds: 5),
+        ),
+      );
+      return;
+    }
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(l10n.pauseRequestSent),
+        backgroundColor: Colors.green,
+      ),
+    );
+    if (mounted) navigator.pop(true);
+  }
+
   Future<void> _submitReport() async {
     if (_issueType == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -245,6 +355,11 @@ class _ReportScheduleIssueDialogState extends State<ReportScheduleIssueDialog> {
           backgroundColor: Colors.orange,
         ),
       );
+      return;
+    }
+
+    if (_issueType == 'pause') {
+      await _submitPause();
       return;
     }
 
@@ -434,6 +549,13 @@ class _ReportScheduleIssueDialogState extends State<ReportScheduleIssueDialog> {
                   Icons.public),
               const SizedBox(height: 8),
             ],
+            if (_canAskPause) ...[
+              _buildIssueTypeOption(
+                  'pause',
+                  AppLocalizations.of(context)!.pauseAskThisClass,
+                  Icons.pause_circle_outline),
+              const SizedBox(height: 8),
+            ],
             _buildIssueTypeOption('other', 'Other issue', Icons.info_outline),
 
             const SizedBox(height: 20),
@@ -441,6 +563,11 @@ class _ReportScheduleIssueDialogState extends State<ReportScheduleIssueDialog> {
             // Which days to offer (a recurring class can go several at once)
             if (_issueType == 'publish' && _isSeries) ...[
               _buildOfferDaysPicker(),
+              const SizedBox(height: 12),
+            ],
+
+            if (_issueType == 'pause') ...[
+              _buildPauseSection(),
               const SizedBox(height: 12),
             ],
 
@@ -503,7 +630,9 @@ class _ReportScheduleIssueDialogState extends State<ReportScheduleIssueDialog> {
 
             // Notes
             Text(
-              AppLocalizations.of(context)!.additionalNotesOptional,
+              _issueType == 'pause' && _pauseReason == 'other'
+                  ? AppLocalizations.of(context)!.pauseNotesLabel
+                  : AppLocalizations.of(context)!.additionalNotesOptional,
               style: GoogleFonts.inter(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
@@ -530,7 +659,10 @@ class _ReportScheduleIssueDialogState extends State<ReportScheduleIssueDialog> {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: _isLoading ? null : _submitReport,
+                onPressed:
+                    _isLoading || (_issueType == 'pause' && !_pauseReady)
+                        ? null
+                        : _submitReport,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF0386FF),
                   foregroundColor: Colors.white,
@@ -565,7 +697,7 @@ class _ReportScheduleIssueDialogState extends State<ReportScheduleIssueDialog> {
     return InkWell(
       onTap: () {
         setState(() => _issueType = value);
-        if (value == 'publish') _loadOfferChoices();
+        if (value == 'publish' || value == 'pause') _loadOfferChoices();
       },
       child: Container(
         padding: const EdgeInsets.all(12),
@@ -711,6 +843,163 @@ class _ReportScheduleIssueDialogState extends State<ReportScheduleIssueDialog> {
             ),
           ),
         ],
+      ],
+    );
+  }
+
+  String _pauseQuickPickLabel(PauseQuickPick pick, AppLocalizations l10n) {
+    switch (pick.kind) {
+      case PauseQuickPickKind.only:
+        return l10n.pauseOnlyThisClass;
+      case PauseQuickPickKind.next:
+        return l10n.pauseNextCount(pick.ids.length);
+      case PauseQuickPickKind.week:
+        return l10n.shiftOfferThisWeek;
+    }
+  }
+
+  /// The note, the days and the reason of a pause request.
+  Widget _buildPauseSection() {
+    final l10n = AppLocalizations.of(context)!;
+    final days = _pauseDays;
+    final picks = PauseRequests.quickPicks(days, widget.shift.id);
+    final selection = _pauseIds;
+    final labelStyle = GoogleFonts.inter(
+      fontSize: 14,
+      fontWeight: FontWeight.w600,
+      color: const Color(0xFF374151),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFFBEB),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            l10n.pauseReviewNote,
+            style: GoogleFonts.inter(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: const Color(0xFF92400E),
+            ),
+          ),
+        ),
+        if (_offerChoicesLoading) ...[
+          const SizedBox(height: 16),
+          const SizedBox(
+            height: 18,
+            width: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ] else if (days.length > 1) ...[
+          const SizedBox(height: 16),
+          Text(l10n.pauseDaysToPause, style: labelStyle),
+          const SizedBox(height: 8),
+          if (picks.length > 1) ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final pick in picks)
+                  ChoiceChip(
+                    label: Text(
+                      _pauseQuickPickLabel(pick, l10n),
+                      style: GoogleFonts.inter(fontSize: 12),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    selected: PauseRequests.sameSelection(selection, pick.ids),
+                    onSelected: (_) =>
+                        setState(() => _pauseTicked = pick.ids.toSet()),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+          ],
+          Container(
+            constraints: const BoxConstraints(maxHeight: 220),
+            decoration: BoxDecoration(
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: ListView.builder(
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              itemCount: days.length,
+              itemBuilder: (context, index) {
+                final day = days[index];
+                final waiting = day.state == PauseDayState.requested;
+                return CheckboxListTile(
+                  key: ValueKey('pause-day-${day.id}'),
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  value: waiting || _pauseTicked.contains(day.id),
+                  onChanged: waiting
+                      ? null
+                      : (ticked) => setState(() {
+                            if (ticked == true) {
+                              _pauseTicked.add(day.id);
+                            } else {
+                              _pauseTicked.remove(day.id);
+                            }
+                          }),
+                  title: Text(
+                    _dayLabel(day.start, day.end ?? day.start),
+                    style: GoogleFonts.inter(fontSize: 13),
+                  ),
+                  subtitle: waiting
+                      ? Text(
+                          l10n.pauseDayRequested,
+                          style: GoogleFonts.inter(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFFB45309),
+                          ),
+                        )
+                      : null,
+                );
+              },
+            ),
+          ),
+        ],
+        const SizedBox(height: 16),
+        Text(l10n.pauseReasonLabel, style: labelStyle),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          key: const ValueKey('pause-reason'),
+          initialValue: _pauseReason,
+          isExpanded: true,
+          hint: Text(
+            l10n.pauseChooseReason,
+            style: GoogleFonts.inter(fontSize: 14),
+          ),
+          decoration: InputDecoration(
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+            ),
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          ),
+          items: [
+            for (final reason in PauseRequests.reasons)
+              DropdownMenuItem(
+                value: reason,
+                child: Text(
+                  pauseReasonLabel(l10n, reason),
+                  style: GoogleFonts.inter(fontSize: 14),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: (value) => setState(() => _pauseReason = value),
+        ),
       ],
     );
   }

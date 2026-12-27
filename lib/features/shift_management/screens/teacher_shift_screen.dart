@@ -9,6 +9,8 @@ import '../../dashboard/widgets/date_strip_calendar.dart';
 import '../../dashboard/widgets/timeline_shift_card.dart';
 import 'package:alluwalacademyadmin/features/shift_management/models/teaching_shift.dart';
 import 'package:alluwalacademyadmin/features/shift_management/enums/shift_enums.dart';
+import 'package:alluwalacademyadmin/features/shift_management/services/pause_request_service.dart';
+import 'package:alluwalacademyadmin/features/shift_management/services/pause_requests.dart';
 import 'package:alluwalacademyadmin/features/shift_management/services/shift_service.dart';
 import 'package:alluwalacademyadmin/features/time_clock/services/shift_timesheet_service.dart';
 import 'package:alluwalacademyadmin/features/shift_management/services/location_service.dart';
@@ -46,10 +48,15 @@ class _TeacherShiftScreenState extends State<TeacherShiftScreen> {
   // Stream subscription for cleanup
   StreamSubscription<List<TeachingShift>>? _shiftsSubscription;
 
+  // The classes whose pause request is still waiting for an admin.
+  Set<String> _pausePendingIds = const <String>{};
+  StreamSubscription<List<PauseRequest>>? _pauseSubscription;
+
   @override
   void initState() {
     super.initState();
     _setupShiftStream();
+    _watchPauseRequests();
 
     // Refresh UI every second to update button states
     _uiRefreshTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
@@ -66,7 +73,24 @@ class _TeacherShiftScreenState extends State<TeacherShiftScreen> {
     _programTimer?.cancel();
     _uiRefreshTimer?.cancel();
     _shiftsSubscription?.cancel(); // Cancel stream subscription on dispose
+    _pauseSubscription?.cancel();
     super.dispose();
+  }
+
+  void _watchPauseRequests() {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    _pauseSubscription = PauseRequestService.watchMine(user.uid).listen(
+      (requests) {
+        if (!mounted) return;
+        setState(() {
+          _pausePendingIds = PauseRequests.pendingShiftIds(requests);
+        });
+      },
+      onError: (Object error) {
+        AppLogger.error('Error in pause requests stream: $error');
+      },
+    );
   }
 
   /// Check for any persisted programmed state on startup
@@ -600,8 +624,10 @@ class _TeacherShiftScreenState extends State<TeacherShiftScreen> {
                       Navigator.pop(context);
                       showDialog(
                         context: context,
-                        builder: (context) =>
-                            ReportScheduleIssueDialog(shift: shift),
+                        builder: (context) => ReportScheduleIssueDialog(
+                          shift: shift,
+                          pausePendingIds: _pausePendingIds,
+                        ),
                       ).then((refresh) {
                         if (refresh == true) {
                           _setupShiftStream();
@@ -918,6 +944,7 @@ class _TeacherShiftScreenState extends State<TeacherShiftScreen> {
                           countdownText: isThisShiftProgrammed
                               ? _timeUntilAutoStart
                               : null,
+                          pauseRequested: _pausePendingIds.contains(shift.id),
                         );
                       },
                     ),
@@ -936,6 +963,7 @@ class _TeacherShiftScreenState extends State<TeacherShiftScreen> {
       onClockIn: _handleClockIn,
       initialDisplayDate: _selectedDate,
       initialView: calendarView,
+      pauseRequestedIds: _pausePendingIds,
     );
   }
 

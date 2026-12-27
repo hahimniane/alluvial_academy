@@ -16,6 +16,9 @@ class TimelineShiftCard extends StatelessWidget {
   final bool isProgrammed;
   final String? countdownText;
 
+  /// The teacher asked to pause this class and an admin has not answered yet.
+  final bool pauseRequested;
+
   const TimelineShiftCard({
     super.key,
     required this.shift,
@@ -27,6 +30,7 @@ class TimelineShiftCard extends StatelessWidget {
     this.showClockInButtons = true,
     this.isProgrammed = false,
     this.countdownText,
+    this.pauseRequested = false,
   });
 
   @override
@@ -183,6 +187,7 @@ class TimelineShiftCard extends StatelessWidget {
                             AppLocalizations.of(context)!
                                 .shiftElapsedTime(_activeSessionElapsed(now)),
                           ),
+                        if (pauseRequested) _buildPauseRequestedChip(context),
                       ],
                     ),
 
@@ -214,6 +219,24 @@ class TimelineShiftCard extends StatelessWidget {
           fontSize: 10,
           fontWeight: FontWeight.w700,
           color: config.textColor,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPauseRequestedChip(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        AppLocalizations.of(context)!.pauseRequestedChip,
+        style: GoogleFonts.inter(
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          color: const Color(0xFFB45309),
         ),
       ),
     );
@@ -527,6 +550,16 @@ class TimelineShiftCard extends StatelessWidget {
           label: AppLocalizations.of(context)!.timelineShiftMissed,
         );
       case ShiftStatus.cancelled:
+        if (shift.isPaused) {
+          return _VisualConfig(
+            primaryColor: const Color(0xFFD97706),
+            bgColor: const Color(0xFFFEF3C7),
+            textColor: const Color(0xFFB45309),
+            label: AppLocalizations.of(context)!
+                .shiftStatusPaused
+                .toUpperCase(),
+          );
+        }
         return _VisualConfig(
           primaryColor: const Color(0xFF9CA3AF),
           bgColor: const Color(0xFFF3F4F6),
