@@ -222,6 +222,11 @@ class CompactShiftHeader extends StatelessWidget {
         _menuItem(Icons.access_time, 'DST Adjustment', 'dst'),
         const PopupMenuDivider(),
         _menuItem(Icons.event_repeat, AppLocalizations.of(context)!.rescheduleRequestsTitle, 'reschedule_requests'),
+        _menuItem(
+          Icons.pause_circle_outline,
+          AppLocalizations.of(context)!.pauseRequestsTitle,
+          'pause_requests',
+        ),
         _menuItem(Icons.copy_all, 'Duplicate Week', 'duplicate_week'),
         _menuItem(Icons.checklist, 'Bulk Select', 'select'),
         _menuItem(

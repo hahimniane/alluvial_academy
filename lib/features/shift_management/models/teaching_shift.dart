@@ -65,6 +65,11 @@ class TeachingShift {
   final String?
       originalTeacherName; // Original teacher name (preserved when claimed)
 
+  // Set by the server when an approved pause request cancels the class, and
+  // removed when an admin puts it back. Never written from the app.
+  final String? prePauseStatus;
+  final String? pauseRequestId;
+
   // Shift category and leader role fields
   final ShiftCategory
       category; // Distinguishes teaching vs leadership schedules
@@ -146,6 +151,8 @@ class TeachingShift {
     this.publishedAt,
     this.originalTeacherId,
     this.originalTeacherName,
+    this.prePauseStatus,
+    this.pauseRequestId,
     this.category = ShiftCategory.teaching,
     this.leaderRole,
     this.zoomMeetingId,
@@ -222,6 +229,12 @@ class TeachingShift {
         return const Color(0xff9CA3AF); // gray
     }
   }
+
+  /// Cancelled by an approved pause request, not by an ordinary cancellation.
+  bool get isPaused =>
+      status == ShiftStatus.cancelled &&
+      ((prePauseStatus?.trim() ?? '').isNotEmpty ||
+          (pauseRequestId?.trim() ?? '').isNotEmpty);
 
   bool get hasZoomMeeting =>
       (zoomMeetingId != null && zoomMeetingId!.isNotEmpty) ||
@@ -713,6 +726,8 @@ class TeachingShift {
           : null,
       originalTeacherId: data['original_teacher_id'],
       originalTeacherName: data['original_teacher_name'],
+      prePauseStatus: parseString(data['pre_pause_status']),
+      pauseRequestId: parseString(data['pause_request_id']),
       category: category,
       leaderRole: data['leader_role'],
       zoomMeetingId: zoomMeetingId,
@@ -866,6 +881,8 @@ class TeachingShift {
       publishedAt: publishedAt ?? this.publishedAt,
       originalTeacherId: originalTeacherId ?? this.originalTeacherId,
       originalTeacherName: originalTeacherName ?? this.originalTeacherName,
+      prePauseStatus: prePauseStatus,
+      pauseRequestId: pauseRequestId,
       category: category ?? this.category,
       leaderRole: leaderRole ?? this.leaderRole,
       zoomMeetingId: zoomMeetingId ?? this.zoomMeetingId,

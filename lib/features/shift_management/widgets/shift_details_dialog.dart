@@ -8,6 +8,8 @@ import 'package:firebase_core/firebase_core.dart';
 import '../models/teaching_shift.dart';
 import '../enums/shift_enums.dart';
 import 'package:cloud_functions/cloud_functions.dart';
+import '../services/pause_request_service.dart';
+import '../services/pause_requests.dart';
 import '../services/shift_service.dart';
 import '../services/shift_trade_service.dart';
 import '../services/shift_trading.dart';
@@ -22,6 +24,7 @@ import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/app_search.dart';
 import '../../forms/screens/form_screen.dart';
 import '../../time_clock/widgets/edit_timesheet_dialog.dart';
+import 'pause_request_widgets.dart';
 import 'report_schedule_issue_dialog.dart';
 import 'reschedule_shift_dialog.dart';
 import 'reschedule_request_dialog.dart';
@@ -69,6 +72,11 @@ class _ShiftDetailsDialogState extends State<ShiftDetailsDialog> {
       _recordingEnabledLocal; // Optimistic value for the admin recording toggle
   bool _recordingToggleBusy = false;
   bool _withdrawingOffer = false;
+
+  // The teacher's own pause requests, when this class is theirs.
+  List<PauseRequest> _pauseRequests = const [];
+  bool _withdrawingPause = false;
+  StreamSubscription<List<PauseRequest>>? _pauseSubscription;
 
   // Timer for live elapsed time display
   Timer? _elapsedTimer;
@@ -132,6 +140,22 @@ class _ShiftDetailsDialogState extends State<ShiftDetailsDialog> {
     _checkMobileClassAccess();
     _loadDetails();
     _setupRealtimeListeners();
+    _watchPauseRequests();
+  }
+
+  /// Follows the teacher's own pause requests. The rules show a teacher only
+  /// their own, so nothing is asked for on somebody else's class.
+  void _watchPauseRequests() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || uid != widget.shift.teacherId) return;
+    _pauseSubscription = PauseRequestService.watchMine(uid).listen(
+      (requests) {
+        if (mounted) setState(() => _pauseRequests = requests);
+      },
+      onError: (Object e) {
+        AppLogger.error('Error loading pause requests: $e');
+      },
+    );
   }
 
   Future<void> _checkAdminStatus() async {
@@ -207,6 +231,7 @@ class _ShiftDetailsDialogState extends State<ShiftDetailsDialog> {
     _timesheetSubscriptionCamel?.cancel();
     _shiftSubscription?.cancel();
     _formResponseDocSubscription?.cancel();
+    _pauseSubscription?.cancel();
     super.dispose();
   }
 
@@ -852,6 +877,100 @@ class _ShiftDetailsDialogState extends State<ShiftDetailsDialog> {
     } finally {
       if (mounted) setState(() => _withdrawingOffer = false);
     }
+  }
+
+  /// Takes my pause request back before an admin has answered it.
+  Future<void> _handleWithdrawPause(PauseRequest request) async {
+    final l10n = AppLocalizations.of(context)!;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _withdrawingPause = true);
+    try {
+      await PauseRequestService.review(
+        requestId: request.id,
+        decision: PauseDecision.withdraw,
+      );
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(l10n.pauseRequestWithdrawn),
+          backgroundColor: const Color(0xff10B981),
+        ),
+      );
+      widget.onRefresh?.call();
+    } catch (e) {
+      AppLogger.error('Error withdrawing the pause request: $e');
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            PauseRequestService.serverMessage(e) ?? l10n.pauseWithdrawFailed,
+          ),
+          backgroundColor: const Color(0xFFEF4444),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _withdrawingPause = false);
+    }
+  }
+
+  Future<void> _openIssueDialog({bool startOnPause = false}) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => ReportScheduleIssueDialog(
+        shift: _liveShift ?? widget.shift,
+        startOnPause: startOnPause,
+        pausePendingIds: PauseRequests.pendingShiftIds(_pauseRequests),
+      ),
+    );
+    if (result == true && mounted) {
+      // Refresh if the timezone was updated or a request was sent
+      _loadDetails();
+      widget.onRefresh?.call();
+    }
+  }
+
+  /// What my pause request did to this class, and the way to ask for one.
+  List<Widget> _buildPauseWidgets() {
+    final shift = _liveShift ?? widget.shift;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || uid != shift.teacherId) return const [];
+    final request = PauseRequests.latestByShift(_pauseRequests)[shift.id];
+    final state = PauseRequests.shownStateFor(request, shift);
+    final canAsk = PauseRequests.canRequestPause(
+      status: shift.status,
+      start: shift.shiftStart,
+      waiting: state == PauseState.waiting,
+    );
+    return [
+      if (request != null && state != null && state != PauseState.left) ...[
+        const SizedBox(height: 12),
+        PauseStatusPanel(
+          state: state,
+          request: request,
+          busy: _withdrawingPause,
+          onWithdraw: () => _handleWithdrawPause(request),
+        ),
+      ],
+      if (canAsk) ...[
+        const SizedBox(height: 12),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OutlinedButton.icon(
+            onPressed: () => _openIssueDialog(startOnPause: true),
+            icon: const Icon(Icons.pause_circle_outline, size: 18),
+            label: Text(
+              AppLocalizations.of(context)!.pauseAsk,
+              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFFB45309),
+              side: const BorderSide(color: Color(0xFFFDE68A)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
+        ),
+      ],
+    ];
   }
 
   /// Shown while this class or duty is on offer. Its holder can take the
@@ -1772,6 +1891,7 @@ class _ShiftDetailsDialogState extends State<ShiftDetailsDialog> {
                             const SizedBox(height: 12),
                             _buildOfferedBanner(),
                           ],
+                          ..._buildPauseWidgets(),
                           const SizedBox(height: 20),
                           _buildShiftInfoSection(),
                           const SizedBox(height: 20),
@@ -1890,18 +2010,7 @@ class _ShiftDetailsDialogState extends State<ShiftDetailsDialog> {
               icon: const Icon(Icons.report_problem,
                   color: Color(0xFFF59E0B), size: 20),
               tooltip: AppLocalizations.of(context)!.shiftReportIssue,
-              onPressed: () async {
-                final result = await showDialog<bool>(
-                  context: context,
-                  builder: (context) => ReportScheduleIssueDialog(
-                      shift: _liveShift ?? widget.shift),
-                );
-                if (result == true) {
-                  // Refresh if timezone was updated
-                  _loadDetails();
-                  widget.onRefresh?.call();
-                }
-              },
+              onPressed: _openIssueDialog,
             ),
           ],
           IconButton(
@@ -1925,6 +2034,10 @@ class _ShiftDetailsDialogState extends State<ShiftDetailsDialog> {
       label = l10n.shiftStatusInProgress;
       icon = Icons.play_circle_fill;
       subtitle = l10n.shiftElapsedTime(_elapsedTime);
+    } else if ((_liveShift ?? widget.shift).isPaused) {
+      color = const Color(0xFFD97706);
+      label = l10n.shiftStatusPaused;
+      icon = Icons.pause_circle_outline;
     } else if (_isCompleted) {
       color = const Color(0xFF8B5CF6);
       label = l10n.shiftStatusFullyCompleted;

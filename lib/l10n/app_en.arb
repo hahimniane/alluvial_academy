@@ -8988,5 +8988,86 @@
     }
   },
   "clockSectionInProgress": "In progress",
-  "clockSectionClockInNow": "Clock in now"
+  "clockSectionClockInNow": "Clock in now",
+  "pauseAskThisClass": "Ask to pause this class",
+  "pauseAsk": "Ask to pause",
+  "pauseReviewNote": "An admin reviews your request. The class stays on your schedule until it is approved.",
+  "pauseDaysToPause": "Days to pause",
+  "pauseDayRequested": "Requested",
+  "pauseRequestedChip": "Pause requested",
+  "pauseReasonLabel": "Reason",
+  "pauseChooseReason": "Choose a reason",
+  "pauseReasonTravel": "Travel",
+  "pauseReasonPowerInternet": "Power or internet problem",
+  "pauseNotesLabel": "Notes",
+  "pauseOnlyThisClass": "Only this class",
+  "pauseNextCount": "Next {count}",
+  "@pauseNextCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pauseRequestSent": "Pause request sent. An admin will review it.",
+  "pauseRequestNotSent": "Could not submit this report.",
+  "pauseRequestWaiting": "Pause request waiting for an admin",
+  "pauseWithdrawRequest": "Withdraw request",
+  "pauseRequestWithdrawn": "Pause request withdrawn. The class stays on your schedule.",
+  "pauseWithdrawFailed": "Could not withdraw this request. Try again.",
+  "pauseClassPaused": "This class is paused. An admin approved your request.",
+  "pauseRequestDeclined": "Your pause request was declined.",
+  "shiftStatusPaused": "Paused",
+  "pauseRequestsTitle": "Pause Requests",
+  "pauseRequestsNoneWaiting": "No pause requests waiting.",
+  "pauseApproveAndPause": "Approve & Pause",
+  "pausePausedNow": "Paused now",
+  "pausePausedNowHint": "Approved requests with a class still ahead. Putting a class back returns it to the schedule.",
+  "pausePutBack": "Put back on the schedule",
+  "pauseApprovedBy": "Approved by {name}",
+  "@pauseApprovedBy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "pauseRequestsLoadFailed": "Could not load pause requests.",
+  "pauseRequestUpdateFailed": "Could not update this request.",
+  "pauseRequestDeclinedDone": "Pause request declined.",
+  "pausePausedResult": "{count, plural, =1{Paused 1 class.} other{Paused {count} classes.}}",
+  "@pausePausedResult": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pauseSkippedResult": "{count, plural, =1{1 class had already started or changed and stayed as scheduled.} other{{count} classes had already started or changed and stayed as scheduled.}}",
+  "@pauseSkippedResult": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pauseResumedResult": "{count, plural, =1{1 class back on the schedule.} other{{count} classes back on the schedule.}}",
+  "@pauseResumedResult": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pauseNoTimeGiven": "No time given",
+  "pauseTimesShownIn": "Times shown in {zone}",
+  "@pauseTimesShownIn": {
+    "placeholders": {
+      "zone": {
+        "type": "String"
+      }
+    }
+  },
+  "pauseClassFallback": "Class",
+  "pauseTeacherFallback": "Teacher"
 }

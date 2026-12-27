@@ -19450,4 +19450,163 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get clockSectionClockInNow => 'سجّل الدخول الآن';
+
+  @override
+  String get pauseAskThisClass => 'طلب إيقاف هذه الحصة مؤقتاً';
+
+  @override
+  String get pauseAsk => 'طلب إيقاف مؤقت';
+
+  @override
+  String get pauseReviewNote =>
+      'يراجع أحد المسؤولين طلبك. تبقى الحصة في جدولك إلى أن تتم الموافقة عليه.';
+
+  @override
+  String get pauseDaysToPause => 'الأيام المراد إيقافها مؤقتاً';
+
+  @override
+  String get pauseDayRequested => 'تم الطلب';
+
+  @override
+  String get pauseRequestedChip => 'طُلب إيقاف مؤقت';
+
+  @override
+  String get pauseReasonLabel => 'السبب';
+
+  @override
+  String get pauseChooseReason => 'اختر سبباً';
+
+  @override
+  String get pauseReasonTravel => 'سفر';
+
+  @override
+  String get pauseReasonPowerInternet => 'مشكلة في الكهرباء أو الإنترنت';
+
+  @override
+  String get pauseNotesLabel => 'ملاحظات';
+
+  @override
+  String get pauseOnlyThisClass => 'هذه الحصة فقط';
+
+  @override
+  String pauseNextCount(int count) {
+    return 'الحصص الـ$count القادمة';
+  }
+
+  @override
+  String get pauseRequestSent =>
+      'تم إرسال طلب الإيقاف المؤقت. سيراجعه أحد المسؤولين.';
+
+  @override
+  String get pauseRequestNotSent => 'تعذّر إرسال هذا البلاغ.';
+
+  @override
+  String get pauseRequestWaiting => 'طلب الإيقاف المؤقت بانتظار أحد المسؤولين';
+
+  @override
+  String get pauseWithdrawRequest => 'سحب الطلب';
+
+  @override
+  String get pauseRequestWithdrawn =>
+      'تم سحب طلب الإيقاف المؤقت. تبقى الحصة في جدولك.';
+
+  @override
+  String get pauseWithdrawFailed => 'تعذّر سحب هذا الطلب. حاول مرة أخرى.';
+
+  @override
+  String get pauseClassPaused =>
+      'هذه الحصة موقوفة مؤقتاً. وافق أحد المسؤولين على طلبك.';
+
+  @override
+  String get pauseRequestDeclined => 'تم رفض طلبك للإيقاف المؤقت.';
+
+  @override
+  String get shiftStatusPaused => 'موقوفة مؤقتاً';
+
+  @override
+  String get pauseRequestsTitle => 'طلبات الإيقاف المؤقت';
+
+  @override
+  String get pauseRequestsNoneWaiting =>
+      'لا توجد طلبات إيقاف مؤقت قيد الانتظار.';
+
+  @override
+  String get pauseApproveAndPause => 'موافقة وإيقاف مؤقت';
+
+  @override
+  String get pausePausedNow => 'موقوفة مؤقتاً الآن';
+
+  @override
+  String get pausePausedNowHint =>
+      'طلبات تمت الموافقة عليها ولها حصة لم يحن موعدها بعد. إعادة الحصة تُرجعها إلى الجدول.';
+
+  @override
+  String get pausePutBack => 'إعادة إلى الجدول';
+
+  @override
+  String pauseApprovedBy(String name) {
+    return 'وافق عليه $name';
+  }
+
+  @override
+  String get pauseRequestsLoadFailed => 'تعذّر تحميل طلبات الإيقاف المؤقت.';
+
+  @override
+  String get pauseRequestUpdateFailed => 'تعذّر تحديث هذا الطلب.';
+
+  @override
+  String get pauseRequestDeclinedDone => 'تم رفض طلب الإيقاف المؤقت.';
+
+  @override
+  String pausePausedResult(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'تم إيقاف $count حصة مؤقتاً.',
+      few: 'تم إيقاف $count حصص مؤقتاً.',
+      two: 'تم إيقاف حصتين مؤقتاً.',
+      one: 'تم إيقاف حصة واحدة مؤقتاً.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pauseSkippedResult(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count حصة كانت قد بدأت أو تغيّرت وبقيت كما هي في الجدول.',
+      few: '$count حصص كانت قد بدأت أو تغيّرت وبقيت كما هي في الجدول.',
+      two: 'حصتان كانتا قد بدأتا أو تغيّرتا وبقيتا كما هما في الجدول.',
+      one: 'حصة واحدة كانت قد بدأت أو تغيّرت وبقيت كما هي في الجدول.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pauseResumedResult(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'عادت $count حصة إلى الجدول.',
+      few: 'عادت $count حصص إلى الجدول.',
+      two: 'عادت حصتان إلى الجدول.',
+      one: 'عادت حصة واحدة إلى الجدول.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get pauseNoTimeGiven => 'لم يُحدَّد وقت';
+
+  @override
+  String pauseTimesShownIn(String zone) {
+    return 'الأوقات معروضة بتوقيت $zone';
+  }
+
+  @override
+  String get pauseClassFallback => 'حصة';
+
+  @override
+  String get pauseTeacherFallback => 'معلم';
 }

@@ -35290,6 +35290,240 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Clock in now'**
   String get clockSectionClockInNow;
+
+  /// No description provided for @pauseAskThisClass.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask to pause this class'**
+  String get pauseAskThisClass;
+
+  /// No description provided for @pauseAsk.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask to pause'**
+  String get pauseAsk;
+
+  /// No description provided for @pauseReviewNote.
+  ///
+  /// In en, this message translates to:
+  /// **'An admin reviews your request. The class stays on your schedule until it is approved.'**
+  String get pauseReviewNote;
+
+  /// No description provided for @pauseDaysToPause.
+  ///
+  /// In en, this message translates to:
+  /// **'Days to pause'**
+  String get pauseDaysToPause;
+
+  /// No description provided for @pauseDayRequested.
+  ///
+  /// In en, this message translates to:
+  /// **'Requested'**
+  String get pauseDayRequested;
+
+  /// No description provided for @pauseRequestedChip.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause requested'**
+  String get pauseRequestedChip;
+
+  /// No description provided for @pauseReasonLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Reason'**
+  String get pauseReasonLabel;
+
+  /// No description provided for @pauseChooseReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a reason'**
+  String get pauseChooseReason;
+
+  /// No description provided for @pauseReasonTravel.
+  ///
+  /// In en, this message translates to:
+  /// **'Travel'**
+  String get pauseReasonTravel;
+
+  /// No description provided for @pauseReasonPowerInternet.
+  ///
+  /// In en, this message translates to:
+  /// **'Power or internet problem'**
+  String get pauseReasonPowerInternet;
+
+  /// No description provided for @pauseNotesLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Notes'**
+  String get pauseNotesLabel;
+
+  /// No description provided for @pauseOnlyThisClass.
+  ///
+  /// In en, this message translates to:
+  /// **'Only this class'**
+  String get pauseOnlyThisClass;
+
+  /// No description provided for @pauseNextCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Next {count}'**
+  String pauseNextCount(int count);
+
+  /// No description provided for @pauseRequestSent.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause request sent. An admin will review it.'**
+  String get pauseRequestSent;
+
+  /// No description provided for @pauseRequestNotSent.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not submit this report.'**
+  String get pauseRequestNotSent;
+
+  /// No description provided for @pauseRequestWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause request waiting for an admin'**
+  String get pauseRequestWaiting;
+
+  /// No description provided for @pauseWithdrawRequest.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdraw request'**
+  String get pauseWithdrawRequest;
+
+  /// No description provided for @pauseRequestWithdrawn.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause request withdrawn. The class stays on your schedule.'**
+  String get pauseRequestWithdrawn;
+
+  /// No description provided for @pauseWithdrawFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not withdraw this request. Try again.'**
+  String get pauseWithdrawFailed;
+
+  /// No description provided for @pauseClassPaused.
+  ///
+  /// In en, this message translates to:
+  /// **'This class is paused. An admin approved your request.'**
+  String get pauseClassPaused;
+
+  /// No description provided for @pauseRequestDeclined.
+  ///
+  /// In en, this message translates to:
+  /// **'Your pause request was declined.'**
+  String get pauseRequestDeclined;
+
+  /// No description provided for @shiftStatusPaused.
+  ///
+  /// In en, this message translates to:
+  /// **'Paused'**
+  String get shiftStatusPaused;
+
+  /// No description provided for @pauseRequestsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause Requests'**
+  String get pauseRequestsTitle;
+
+  /// No description provided for @pauseRequestsNoneWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'No pause requests waiting.'**
+  String get pauseRequestsNoneWaiting;
+
+  /// No description provided for @pauseApproveAndPause.
+  ///
+  /// In en, this message translates to:
+  /// **'Approve & Pause'**
+  String get pauseApproveAndPause;
+
+  /// No description provided for @pausePausedNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Paused now'**
+  String get pausePausedNow;
+
+  /// No description provided for @pausePausedNowHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Approved requests with a class still ahead. Putting a class back returns it to the schedule.'**
+  String get pausePausedNowHint;
+
+  /// No description provided for @pausePutBack.
+  ///
+  /// In en, this message translates to:
+  /// **'Put back on the schedule'**
+  String get pausePutBack;
+
+  /// No description provided for @pauseApprovedBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Approved by {name}'**
+  String pauseApprovedBy(String name);
+
+  /// No description provided for @pauseRequestsLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load pause requests.'**
+  String get pauseRequestsLoadFailed;
+
+  /// No description provided for @pauseRequestUpdateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not update this request.'**
+  String get pauseRequestUpdateFailed;
+
+  /// No description provided for @pauseRequestDeclinedDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause request declined.'**
+  String get pauseRequestDeclinedDone;
+
+  /// No description provided for @pausePausedResult.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Paused 1 class.} other{Paused {count} classes.}}'**
+  String pausePausedResult(int count);
+
+  /// No description provided for @pauseSkippedResult.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 class had already started or changed and stayed as scheduled.} other{{count} classes had already started or changed and stayed as scheduled.}}'**
+  String pauseSkippedResult(int count);
+
+  /// No description provided for @pauseResumedResult.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 class back on the schedule.} other{{count} classes back on the schedule.}}'**
+  String pauseResumedResult(int count);
+
+  /// No description provided for @pauseNoTimeGiven.
+  ///
+  /// In en, this message translates to:
+  /// **'No time given'**
+  String get pauseNoTimeGiven;
+
+  /// No description provided for @pauseTimesShownIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Times shown in {zone}'**
+  String pauseTimesShownIn(String zone);
+
+  /// No description provided for @pauseClassFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Class'**
+  String get pauseClassFallback;
+
+  /// No description provided for @pauseTeacherFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Teacher'**
+  String get pauseTeacherFallback;
 }
 
 class _AppLocalizationsDelegate

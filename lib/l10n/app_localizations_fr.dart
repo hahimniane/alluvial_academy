@@ -19877,4 +19877,162 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get clockSectionClockInNow => 'À pointer maintenant';
+
+  @override
+  String get pauseAskThisClass => 'Demander la mise en pause de ce cours';
+
+  @override
+  String get pauseAsk => 'Demander une pause';
+
+  @override
+  String get pauseReviewNote =>
+      'Un administrateur examine votre demande. Le cours reste dans votre emploi du temps jusqu\'à son approbation.';
+
+  @override
+  String get pauseDaysToPause => 'Jours à mettre en pause';
+
+  @override
+  String get pauseDayRequested => 'Demandé';
+
+  @override
+  String get pauseRequestedChip => 'Pause demandée';
+
+  @override
+  String get pauseReasonLabel => 'Motif';
+
+  @override
+  String get pauseChooseReason => 'Choisir un motif';
+
+  @override
+  String get pauseReasonTravel => 'Voyage';
+
+  @override
+  String get pauseReasonPowerInternet =>
+      'Problème d\'électricité ou d\'internet';
+
+  @override
+  String get pauseNotesLabel => 'Notes';
+
+  @override
+  String get pauseOnlyThisClass => 'Ce cours uniquement';
+
+  @override
+  String pauseNextCount(int count) {
+    return 'Les $count prochains';
+  }
+
+  @override
+  String get pauseRequestSent =>
+      'Demande de pause envoyée. Un administrateur va l\'examiner.';
+
+  @override
+  String get pauseRequestNotSent => 'Impossible d\'envoyer ce signalement.';
+
+  @override
+  String get pauseRequestWaiting =>
+      'Demande de pause en attente d\'un administrateur';
+
+  @override
+  String get pauseWithdrawRequest => 'Retirer la demande';
+
+  @override
+  String get pauseRequestWithdrawn =>
+      'Demande de pause retirée. Le cours reste dans votre emploi du temps.';
+
+  @override
+  String get pauseWithdrawFailed =>
+      'Impossible de retirer cette demande. Réessayez.';
+
+  @override
+  String get pauseClassPaused =>
+      'Ce cours est en pause. Un administrateur a approuvé votre demande.';
+
+  @override
+  String get pauseRequestDeclined => 'Votre demande de pause a été refusée.';
+
+  @override
+  String get shiftStatusPaused => 'En pause';
+
+  @override
+  String get pauseRequestsTitle => 'Demandes de pause';
+
+  @override
+  String get pauseRequestsNoneWaiting => 'Aucune demande de pause en attente.';
+
+  @override
+  String get pauseApproveAndPause => 'Approuver et mettre en pause';
+
+  @override
+  String get pausePausedNow => 'En pause actuellement';
+
+  @override
+  String get pausePausedNowHint =>
+      'Demandes approuvées dont un cours est encore à venir. Remettre un cours le replace dans l\'emploi du temps.';
+
+  @override
+  String get pausePutBack => 'Remettre dans l\'emploi du temps';
+
+  @override
+  String pauseApprovedBy(String name) {
+    return 'Approuvé par $name';
+  }
+
+  @override
+  String get pauseRequestsLoadFailed =>
+      'Impossible de charger les demandes de pause.';
+
+  @override
+  String get pauseRequestUpdateFailed =>
+      'Impossible de mettre à jour cette demande.';
+
+  @override
+  String get pauseRequestDeclinedDone => 'Demande de pause refusée.';
+
+  @override
+  String pausePausedResult(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count cours mis en pause.',
+      one: '1 cours mis en pause.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pauseSkippedResult(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count cours avaient déjà commencé ou changé et restent programmés.',
+      one: '1 cours avait déjà commencé ou changé et reste programmé.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pauseResumedResult(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count cours remis dans l\'emploi du temps.',
+      one: '1 cours remis dans l\'emploi du temps.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get pauseNoTimeGiven => 'Aucun horaire indiqué';
+
+  @override
+  String pauseTimesShownIn(String zone) {
+    return 'Heures affichées en $zone';
+  }
+
+  @override
+  String get pauseClassFallback => 'Cours';
+
+  @override
+  String get pauseTeacherFallback => 'Enseignant';
 }

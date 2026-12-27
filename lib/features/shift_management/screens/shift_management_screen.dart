@@ -34,6 +34,7 @@ import '../../settings/pay_settings_dialog.dart';
 import '../widgets/shift_details_dialog.dart';
 import '../widgets/subject_management_dialog.dart';
 import '../widgets/template_management_dialog.dart';
+import 'pause_requests_screen.dart';
 import 'reschedule_requests_screen.dart';
 
 import 'package:alluwalacademyadmin/core/utils/app_logger.dart';
@@ -1699,6 +1700,20 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen>
     );
   }
 
+  /// Opens the pause requests and, if a decision changed a class, reads the
+  /// shifts again on the way back.
+  Future<void> _openPauseRequests() async {
+    var changed = false;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) =>
+            PauseRequestsScreen(onChanged: () => changed = true),
+      ),
+    );
+    if (changed && mounted) _loadShiftData();
+  }
+
   Widget _buildCompactHeader() {
     return CompactShiftHeader(
       currentWeekStart: _currentWeekStart,
@@ -1752,6 +1767,8 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen>
               builder: (context) => const RescheduleRequestsScreen(),
             ),
           );
+        } else if (value == 'pause_requests') {
+          _openPauseRequests();
         }
       },
       onAddSelected: (value) {
@@ -1878,6 +1895,8 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen>
                                       const RescheduleRequestsScreen(),
                                 ),
                               );
+                            } else if (value == 'pause_requests') {
+                              _openPauseRequests();
                             }
                           },
                           itemBuilder: (context) => [
@@ -1890,6 +1909,18 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen>
                                   SizedBox(width: 8),
                                   Text(AppLocalizations.of(context)!
                                       .rescheduleRequestsTitle),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem(
+                              value: 'pause_requests',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.pause_circle_outline,
+                                      size: 20, color: Color(0xffB45309)),
+                                  SizedBox(width: 8),
+                                  Text(AppLocalizations.of(context)!
+                                      .pauseRequestsTitle),
                                 ],
                               ),
                             ),

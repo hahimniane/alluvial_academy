@@ -19513,4 +19513,157 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get clockSectionClockInNow => 'Clock in now';
+
+  @override
+  String get pauseAskThisClass => 'Ask to pause this class';
+
+  @override
+  String get pauseAsk => 'Ask to pause';
+
+  @override
+  String get pauseReviewNote =>
+      'An admin reviews your request. The class stays on your schedule until it is approved.';
+
+  @override
+  String get pauseDaysToPause => 'Days to pause';
+
+  @override
+  String get pauseDayRequested => 'Requested';
+
+  @override
+  String get pauseRequestedChip => 'Pause requested';
+
+  @override
+  String get pauseReasonLabel => 'Reason';
+
+  @override
+  String get pauseChooseReason => 'Choose a reason';
+
+  @override
+  String get pauseReasonTravel => 'Travel';
+
+  @override
+  String get pauseReasonPowerInternet => 'Power or internet problem';
+
+  @override
+  String get pauseNotesLabel => 'Notes';
+
+  @override
+  String get pauseOnlyThisClass => 'Only this class';
+
+  @override
+  String pauseNextCount(int count) {
+    return 'Next $count';
+  }
+
+  @override
+  String get pauseRequestSent => 'Pause request sent. An admin will review it.';
+
+  @override
+  String get pauseRequestNotSent => 'Could not submit this report.';
+
+  @override
+  String get pauseRequestWaiting => 'Pause request waiting for an admin';
+
+  @override
+  String get pauseWithdrawRequest => 'Withdraw request';
+
+  @override
+  String get pauseRequestWithdrawn =>
+      'Pause request withdrawn. The class stays on your schedule.';
+
+  @override
+  String get pauseWithdrawFailed =>
+      'Could not withdraw this request. Try again.';
+
+  @override
+  String get pauseClassPaused =>
+      'This class is paused. An admin approved your request.';
+
+  @override
+  String get pauseRequestDeclined => 'Your pause request was declined.';
+
+  @override
+  String get shiftStatusPaused => 'Paused';
+
+  @override
+  String get pauseRequestsTitle => 'Pause Requests';
+
+  @override
+  String get pauseRequestsNoneWaiting => 'No pause requests waiting.';
+
+  @override
+  String get pauseApproveAndPause => 'Approve & Pause';
+
+  @override
+  String get pausePausedNow => 'Paused now';
+
+  @override
+  String get pausePausedNowHint =>
+      'Approved requests with a class still ahead. Putting a class back returns it to the schedule.';
+
+  @override
+  String get pausePutBack => 'Put back on the schedule';
+
+  @override
+  String pauseApprovedBy(String name) {
+    return 'Approved by $name';
+  }
+
+  @override
+  String get pauseRequestsLoadFailed => 'Could not load pause requests.';
+
+  @override
+  String get pauseRequestUpdateFailed => 'Could not update this request.';
+
+  @override
+  String get pauseRequestDeclinedDone => 'Pause request declined.';
+
+  @override
+  String pausePausedResult(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Paused $count classes.',
+      one: 'Paused 1 class.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pauseSkippedResult(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count classes had already started or changed and stayed as scheduled.',
+      one: '1 class had already started or changed and stayed as scheduled.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pauseResumedResult(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count classes back on the schedule.',
+      one: '1 class back on the schedule.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get pauseNoTimeGiven => 'No time given';
+
+  @override
+  String pauseTimesShownIn(String zone) {
+    return 'Times shown in $zone';
+  }
+
+  @override
+  String get pauseClassFallback => 'Class';
+
+  @override
+  String get pauseTeacherFallback => 'Teacher';
 }
