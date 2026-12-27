@@ -74,4 +74,38 @@ export function taughtWithoutClockIn(p: ClassPresence, scheduledHours: number): 
   return p.recorded && p.teacherMinutes >= MIN_PRESENCE_MINUTES && p.teacherMinutes >= scheduledHours * 60 * 0.5;
 }
 
-export type MissedClass = { shiftId: string; startMs: number; endMs: number };
+/**
+ * A missed class, and the double-booked copies that share its hour. When one
+ * class is entered twice the room belongs to one copy only, and which copy
+ * the audit keeps as the missed one is arbitrary, so the record of the hour
+ * may sit under either.
+ */
+export type MissedClass = { shiftId: string; startMs: number; endMs: number; sameHourShiftIds?: readonly string[] };
+
+/**
+ * The fullest of several records of the same hour: the one with the most
+ * teacher time. Records are compared, never added: two copies of one class
+ * are one hour of teaching.
+ */
+export function fullestPresence(records: readonly ClassPresence[]): ClassPresence {
+  const recorded = records.filter((r) => r.recorded);
+  if (recorded.length === 0) return { recorded: false, teacherMinutes: 0, studentsSeen: 0 };
+  return recorded.reduce((best, r) =>
+    r.teacherMinutes > best.teacherMinutes || (r.teacherMinutes === best.teacherMinutes && r.studentsSeen > best.studentsSeen) ? r : best,
+  );
+}
+
+/**
+ * For each missed class, the double-booked copies the audit attached to it
+ * (`doubleBookedWith`), read from the audit's stored class rows.
+ */
+export function sameHourCopies(detailedShifts: ReadonlyArray<Record<string, unknown>>): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const s of detailedShifts) {
+    const id = String(s.id ?? "").trim();
+    const kept = String(s.doubleBookedWith ?? "").trim();
+    if (!id || !kept || id === kept) continue;
+    (out[kept] ??= []).push(id);
+  }
+  return out;
+}

@@ -3,7 +3,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classPresence, presenceEventOf, taughtWithoutClockIn, type PresenceEvent } from "../auditPresence.ts";
+import { classPresence, fullestPresence, sameHourCopies, presenceEventOf, taughtWithoutClockIn, type PresenceEvent } from "../auditPresence.ts";
 
 const at = (hhmm: string) => new Date(`2026-11-07T${hhmm}:00Z`).getTime();
 const ev = (uid: string, role: string, type: "arrived" | "departed", hhmm: string): PresenceEvent => ({ uid, role, type, atMs: at(hhmm) });
@@ -69,4 +69,32 @@ test("stored events are read from the shapes the bot writes, and bad ones are dr
   assert.equal(presenceEventOf({ uid: "t", type: "waved", at: new Date() }), null);
   assert.equal(presenceEventOf({ uid: "", type: "arrived", at: new Date() }), null);
   assert.equal(presenceEventOf({ uid: "t", type: "arrived" }), null);
+});
+
+test("a class entered twice: the record of the hour may sit under either copy", () => {
+  // Nobody clocked in for either copy. The audit keeps one as missed and
+  // labels the other double-booked; the bot reported under the other one.
+  const kept = classPresence([], "t", START, END);
+  const copy = classPresence([ev("t", "teacher", "arrived", "19:02"), ev("s1", "student", "arrived", "19:03"), ev("t", "teacher", "departed", "19:58")], "t", START, END);
+  const best = fullestPresence([kept, copy]);
+  assert.deepEqual(best, { recorded: true, teacherMinutes: 56, studentsSeen: 1 });
+  assert.equal(taughtWithoutClockIn(best, 1), true);
+  // Two records of one hour are one hour, never added together.
+  assert.equal(fullestPresence([copy, copy]).teacherMinutes, 56);
+  assert.deepEqual(fullestPresence([kept, kept]), { recorded: false, teacherMinutes: 0, studentsSeen: 0 });
+  assert.deepEqual(fullestPresence([]), { recorded: false, teacherMinutes: 0, studentsSeen: 0 });
+});
+
+test("the copies of a missed class are read from the audit's own class rows", () => {
+  assert.deepEqual(
+    sameHourCopies([
+      { id: "a", status: "missed" },
+      { id: "b", status: "doubleBooked", doubleBookedWith: "a" },
+      { id: "c", status: "doubleBooked", doubleBookedWith: "a" },
+      { id: "d", status: "doubleBooked", doubleBookedWith: "held" },
+      { id: "e", status: "doubleBooked", doubleBookedWith: "" },
+      { id: "f", status: "doubleBooked", doubleBookedWith: "f" },
+    ]),
+    { a: ["b", "c"], held: ["d"] },
+  );
 });
