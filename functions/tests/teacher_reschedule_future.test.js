@@ -103,8 +103,8 @@ describe('teacher moves all future classes of a series', () => {
   test('cancelled classes and classes stored without times do not block', async () => {
     install({
       gone: klass(7, 18, 19, {template_id: 'T2', status: 'cancelled'}),
-      // Legacy shapes: no end, and (a finished class) nothing but a start.
-      noEnd: {teacher_id: 't1', status: 'completed', template_id: 'T3', shift_start: ts(at(-10, 18))},
+      // A legacy record with a start and no end holds no time to clash with.
+      noEnd: {teacher_id: 't1', status: 'scheduled', template_id: 'T3', shift_start: ts(at(7, 18))},
     });
     await expect(move(18, 19)).resolves.toMatchObject({success: true, updatedShiftCount: 3});
   });
