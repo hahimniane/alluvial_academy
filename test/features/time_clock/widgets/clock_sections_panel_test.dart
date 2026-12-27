@@ -349,7 +349,21 @@ void main() {
       );
 
       expect(find.byTooltip('In progress'), findsOneWidget);
-      // Nothing else can be clocked into while a session runs.
+      // The duty still waits for its clock-in, after this clock-out.
+      expect(find.byTooltip('Clock in now'), findsOneWidget);
+    });
+
+    testWidgets('a running session alone marks only its own section',
+        (tester) async {
+      await _pump(
+        tester,
+        _panel(
+          shifts: [_past('Duty B', ClockSection.leadership)],
+          running: _shift('Class now', ClockSection.teaching),
+        ),
+      );
+
+      expect(find.byTooltip('In progress'), findsOneWidget);
       expect(find.byTooltip('Clock in now'), findsNothing);
     });
 

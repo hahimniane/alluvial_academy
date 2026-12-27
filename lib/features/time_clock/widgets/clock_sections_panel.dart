@@ -119,13 +119,14 @@ class _ClockSectionsPanelState extends State<ClockSectionsPanel> {
                 ? programmed
                 : clockShiftToClockInto(widget.shifts, section, now),
     };
-    // While a session runs, nothing else can be clocked into, so only the
-    // running section asks for attention.
+    // A section asks for attention when its session runs or when it has a
+    // class or duty to clock into, the latter also while the other section's
+    // session is still open: its clock-out then comes first.
     final attention = <ClockSection, _Attention>{
       for (final section in ClockSection.values)
         section: running?.section == section
             ? _Attention.inProgress
-            : running == null && shown[section] != null
+            : shown[section] != null
                 ? _Attention.clockInNow
                 : _Attention.none,
     };

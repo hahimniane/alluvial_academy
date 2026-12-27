@@ -472,7 +472,8 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
 
   /// Leadership gets its block once the person has a leadership duty among
   /// the classes loaded here, a leadership clock-in this month, or
-  /// leadership earnings to show.
+  /// leadership earnings to show. The clock-in cards name their kind for
+  /// that same person; someone who only teaches has nothing to tell apart.
   bool get _showsLeadershipHours {
     if (_leadershipEarningsWeek > 0 || _leadershipEarningsMonth > 0) {
       return true;
@@ -1748,7 +1749,8 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                   color: Colors.white.withOpacity(0.8),
                 ),
               ),
-              _buildClockSectionChip(shift, onColor: true),
+              if (_showsLeadershipHours)
+                _buildClockSectionChip(shift, onColor: true),
             ],
           ),
           if (isClockedIn) ...[
@@ -2266,7 +2268,8 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                               ),
                             ],
                           ),
-                          _buildClockSectionChip(shift),
+                          if (_showsLeadershipHours)
+                            _buildClockSectionChip(shift),
                         ],
                       ),
                     ],
