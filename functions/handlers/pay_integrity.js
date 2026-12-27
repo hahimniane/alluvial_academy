@@ -35,6 +35,29 @@ const hoursOf = (value) => {
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
+/** A leadership duty, meeting or training. No category means a class. */
+const isLeadership = (category) => {
+  const c = String(category ?? '').trim().toLowerCase();
+  return c !== '' && c !== 'teaching';
+};
+
+/**
+ * Approved teaching hours per person. Leadership hours belong to the leader's
+ * own pay and never to a teaching audit, so they are not part of this check:
+ * counting them called a leader who also teaches "paid less than clocked".
+ */
+const teachingHoursByTeacher = (entries) => {
+  const hours = {};
+  for (const e of entries) {
+    if (String(e.status || '').toLowerCase() !== 'approved') continue;
+    if (isLeadership(e.shift_category)) continue;
+    const uid = String(e.teacher_id || '');
+    if (!uid) continue;
+    hours[uid] = (hours[uid] || 0) + hoursOf(e.total_hours);
+  }
+  return hours;
+};
+
 /**
  * Pure comparison. `timesheetHours` and `auditHours` map uid → hours.
  * Returns the teachers whose pay basis disagrees, largest gap first.
@@ -96,14 +119,7 @@ const loadMonth = async (db, yearMonth) => {
     .where('scheduled_start', '>=', ts.fromDate(start))
     .where('scheduled_start', '<', ts.fromDate(end))
     .get();
-  const timesheetHours = {};
-  for (const d of entries.docs) {
-    const e = d.data() || {};
-    if (String(e.status || '').toLowerCase() !== 'approved') continue;
-    const uid = String(e.teacher_id || '');
-    if (!uid) continue;
-    timesheetHours[uid] = (timesheetHours[uid] || 0) + hoursOf(e.total_hours);
-  }
+  const timesheetHours = teachingHoursByTeacher(entries.docs.map((d) => d.data() || {}));
   const audits = await db.collection('teacher_audits').where('yearMonth', '==', yearMonth).get();
   const auditHours = {};
   const scheduleOnly = new Set();
@@ -280,6 +296,7 @@ module.exports = {
   checkPayIntegrity,
   _compareMonth: compareMonth,
   _hoursOf: hoursOf,
+  _teachingHoursByTeacher: teachingHoursByTeacher,
   _recentMonths: recentMonths,
   _isEmailDay: isEmailDay,
   _runPayIntegrityCheck: runPayIntegrityCheck,

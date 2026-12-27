@@ -47,6 +47,7 @@ import { auth, db } from "@/lib/firebase";
 import { fetchTeacherShiftDocs } from "@/lib/teacherShiftQueries";
 import { getCurrentUserRecord, isCurrentUserTeacher, rolesForUserRecord } from "@/lib/userRoles";
 import { applyLocale, useT, tr, dateLocale, markLocaleHydrated } from "@/lib/i18n";
+import { clockSectionOf, sectionLabel, type ClockSection } from "@/lib/clockSections";
 
 type AccessState = "checking" | "signedOut" | "allowed" | "denied";
 type UserRecord = Record<string, unknown>;
@@ -63,6 +64,7 @@ type TeacherShift = {
   clockOutTime: Date | null;
   subject: string;
   category: string;
+  leaderRole: string;
   teacherName: string;
   hourlyRate: number;
 };
@@ -80,6 +82,8 @@ type TeacherTimesheet = {
   hours: number;
   pay: number;
   status: string;
+  /** Teaching or leadership: the two are never added together. */
+  section: ClockSection;
 };
 
 type TeacherHomeData = {
@@ -266,15 +270,24 @@ function TeacherHomeContent({
   const nextClass = data.shifts
     .filter((shift) => shift.end && shift.end > now && !isClosedStatus(shift.status) && !shift.isClockedIn)
     .sort((a, b) => (a.start?.getTime() ?? 0) - (b.start?.getTime() ?? 0))[0];
-  const weekTimesheets = data.timesheets.filter((entry) => entry.date && entry.date >= weekStart && entry.date < weekEnd);
-  const monthTimesheets = data.timesheets.filter((entry) => entry.date && entry.date >= monthStart);
-  const completedThisWeek = data.shifts.filter((shift) => shift.start && shift.start >= weekStart && shift.start < weekEnd && isCompletedStatus(shift.status)).length;
+  // The cards count the classes taught. Leadership duties have their own block below.
+  const classes = data.shifts.filter((shift) => clockSectionOf(shift.category) === "teaching");
+  const teaching = data.timesheets.filter((entry) => entry.section === "teaching");
+  const leadership = data.timesheets.filter((entry) => entry.section === "leadership");
+  const hasLeadership = leadership.length > 0 || data.shifts.some((shift) => clockSectionOf(shift.category) === "leadership");
+  const inWeek = (entry: TeacherTimesheet) => Boolean(entry.date && entry.date >= weekStart && entry.date < weekEnd);
+  const inMonth = (entry: TeacherTimesheet) => Boolean(entry.date && entry.date >= monthStart);
+  const weekTimesheets = teaching.filter(inWeek);
+  const monthTimesheets = teaching.filter(inMonth);
+  const completedThisWeek = classes.filter((shift) => shift.start && shift.start >= weekStart && shift.start < weekEnd && isCompletedStatus(shift.status)).length;
   const weekHours = weekTimesheets.reduce((sum, entry) => sum + entry.hours, 0);
   const weekPay = weekTimesheets.reduce((sum, entry) => sum + entry.pay, 0);
   const monthPay = monthTimesheets.reduce((sum, entry) => sum + entry.pay, 0);
-  const todayPay = data.timesheets.filter((entry) => isSameDay(entry.date, now)).reduce((sum, entry) => sum + entry.pay, 0);
-  const monthAbsences = data.shifts.filter((shift) => shift.start && shift.start >= monthStart && isMissedStatus(shift.status)).length;
-  const monthLate = data.timesheets.filter((entry) => entry.date && entry.date >= monthStart && entry.status.includes("late")).length;
+  const todayPay = teaching.filter((entry) => isSameDay(entry.date, now)).reduce((sum, entry) => sum + entry.pay, 0);
+  const monthAbsences = classes.filter((shift) => shift.start && shift.start >= monthStart && isMissedStatus(shift.status)).length;
+  const monthLate = teaching.filter((entry) => entry.date && entry.date >= monthStart && entry.status.includes("late")).length;
+  const leadershipWeek = leadership.filter(inWeek);
+  const leadershipMonth = leadership.filter(inMonth);
   const openAssignments = data.tasks.filter((task) => task.status !== "done").length;
   const recentTasks = [...data.tasks].sort((a, b) => (a.dueDate?.getTime() ?? Number.MAX_SAFE_INTEGER) - (b.dueDate?.getTime() ?? Number.MAX_SAFE_INTEGER)).slice(0, 3);
   const pendingFormShifts = data.shifts
@@ -328,11 +341,21 @@ function TeacherHomeContent({
         <EarningCell label="Month" value={money(monthPay)} />
       </section>
 
+      {hasLeadership ? (
+        <section id="leadership-hours" aria-label={tr("Leadership hours")} className="mt-2 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-sm">
+          <h2 className="border-b border-[#E2E8F0] px-4 py-2 text-[11px] font-bold uppercase tracking-[0.05em] text-[#475569]">{tr("Leadership hours")}</h2>
+          <div className="grid grid-cols-2 divide-x divide-[#E2E8F0]">
+            <LeadershipCell label="This week" hours={leadershipWeek.reduce((sum, entry) => sum + entry.hours, 0)} pay={leadershipWeek.reduce((sum, entry) => sum + entry.pay, 0)} loading={loading} />
+            <LeadershipCell label="This month" hours={leadershipMonth.reduce((sum, entry) => sum + entry.hours, 0)} pay={leadershipMonth.reduce((sum, entry) => sum + entry.pay, 0)} loading={loading} />
+          </div>
+        </section>
+      ) : null}
+
       <AnnouncementsCard role="teacher" className="mt-4" />
 
       {pendingFormShifts.length ? <button type="button" onClick={() => setPendingFormsOpen(true)} className="mt-4 flex min-h-20 w-full items-center gap-4 rounded-2xl bg-gradient-to-br from-[#F59E0B] to-[#EF4444] p-4 text-left text-white shadow-[0_8px_18px_rgba(245,158,11,0.28)]"><span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-white/20"><ClipboardList size={25} /></span><span className="min-w-0 flex-1"><span className="block font-extrabold">{pendingFormShifts.length === 1 ? tr("{n} Readiness Form Required", { n: pendingFormShifts.length }) : tr("{n} Readiness Forms Required", { n: pendingFormShifts.length })}</span><span className="mt-1 block text-sm text-white/90">{tr("Complete a report for each completed or missed class.")}</span></span><span aria-hidden="true" className="text-2xl">›</span></button> : null}
 
-      {activeShift ? <ActiveSessionCard shift={activeShift} busy={clockBusy} notice={clockNotice} onClockAction={() => void performClockAction()} /> : null}
+      {activeShift ? <ActiveSessionCard shift={activeShift} kind={hasLeadership ? sectionLabel(clockSectionOf(activeShift.category)) : ""} busy={clockBusy} notice={clockNotice} onClockAction={() => void performClockAction()} /> : null}
 
       <section className="mt-5">
         <div className="mb-4 flex items-center justify-between">
@@ -375,10 +398,10 @@ function TeacherHomeContent({
 
 function DashboardTaskCard({ task }: { task: TeacherTask }) { const normalized = task.status.toLowerCase().replace(/[_\s-]+/g, ""); const done = normalized === "done" || normalized === "completed"; const inProgress = normalized === "inprogress"; const overdue = Boolean(task.dueDate && task.dueDate < new Date() && !done); return <Link href={`/teacher/tasks/?task=${encodeURIComponent(task.id)}`} className={`flex min-h-16 items-center gap-3 rounded-xl border bg-white p-4 shadow-sm ${overdue ? "border-red-200" : "border-[#E2E8F0]"}`}><span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${done ? "bg-emerald-50 text-emerald-600" : inProgress ? "bg-amber-50 text-amber-600" : "bg-blue-50 text-[#0386FF]"}`}><CheckCircle2 size={19} /></span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-[#1E293B]">{task.title}</span><span className={`mt-1 block text-xs ${overdue ? "font-bold text-red-600" : "text-[#64748B]"}`}>{task.dueDate ? `Due ${new Intl.DateTimeFormat(dateLocale(), { month: "short", day: "numeric" }).format(task.dueDate)}` : tr("No due date")}</span></span><span aria-hidden="true" className="text-[#94A3B8]">›</span></Link>; }
 
-function ActiveSessionCard({ shift, busy, notice, onClockAction }: { shift: TeacherShift; busy: boolean; notice: string; onClockAction: () => void }) {
+function ActiveSessionCard({ shift, kind, busy, notice, onClockAction }: { shift: TeacherShift; kind: string; busy: boolean; notice: string; onClockAction: () => void }) {
   const clockedIn = isDashboardClockedIn(shift);
   const elapsed = clockedIn ? elapsedLabel(shift.clockInTime && shift.start && shift.clockInTime < shift.start ? shift.start : shift.clockInTime ?? shift.start) : "";
-  return <section className={`mt-4 rounded-3xl bg-gradient-to-br p-5 text-white shadow-lg ${clockedIn ? "from-[#10B981] to-[#059669]" : "from-[#0E72ED] to-[#0386FF]"}`} aria-label={tr("Active teacher session")}><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-white/20"><Clock3 size={21} /></span><p className="min-w-0 flex-1 text-sm font-bold text-white/90">{clockedIn ? tr("Active Session") : tr("Upcoming Session")}</p><span className="rounded-full bg-white/20 px-3 py-1 text-xs font-extrabold">{clockedIn ? tr("In Progress") : tr("Ready")}</span></div><h2 className="mt-4 text-xl font-extrabold">{shift.title}</h2><p className="mt-1 text-sm text-white/80">{formatDateTimeRange(shift.start, shift.end)}</p>{elapsed ? <p className="mt-3 rounded-xl border border-white/20 bg-white/15 p-3 font-bold">{tr("Elapsed time:")} {elapsed}</p> : null}<div className="mt-4 grid grid-cols-2 gap-3"><Link href={`/teacher/shifts/?shift=${encodeURIComponent(shift.id)}`} className="flex min-h-11 items-center justify-center rounded-xl border border-white font-bold">{tr("View Session")}</Link><button type="button" disabled={busy} onClick={onClockAction} className={`min-h-11 rounded-xl bg-white font-extrabold disabled:opacity-60 ${clockedIn ? "text-[#EF4444]" : "text-[#0E72ED]"}`}>{busy ? tr("Working…") : clockedIn ? tr("Clock Out") : tr("Clock In")}</button></div>{notice ? <p role="status" className={`mt-3 rounded-xl px-3 py-2 text-sm font-semibold ${/^Successfully/.test(notice) ? "bg-white/15 text-white" : "bg-red-950/25 text-white"}`}>{notice}</p> : null}</section>;
+  return <section className={`mt-4 rounded-3xl bg-gradient-to-br p-5 text-white shadow-lg ${clockedIn ? "from-[#10B981] to-[#059669]" : "from-[#0E72ED] to-[#0386FF]"}`} aria-label={tr("Active teacher session")}><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-white/20"><Clock3 size={21} /></span><p className="min-w-0 flex-1 text-sm font-bold text-white/90">{clockedIn ? tr("Active Session") : tr("Upcoming Session")}{kind ? <span className="ml-2 rounded-full border border-white/40 px-2 py-0.5 text-[11px] font-extrabold">{tr(kind)}</span> : null}</p><span className="rounded-full bg-white/20 px-3 py-1 text-xs font-extrabold">{clockedIn ? tr("In Progress") : tr("Ready")}</span></div><h2 className="mt-4 text-xl font-extrabold">{shift.title}</h2><p className="mt-1 text-sm text-white/80">{formatDateTimeRange(shift.start, shift.end)}</p>{elapsed ? <p className="mt-3 rounded-xl border border-white/20 bg-white/15 p-3 font-bold">{tr("Elapsed time:")} {elapsed}</p> : null}<div className="mt-4 grid grid-cols-2 gap-3"><Link href={`/teacher/shifts/?shift=${encodeURIComponent(shift.id)}`} className="flex min-h-11 items-center justify-center rounded-xl border border-white font-bold">{tr("View Session")}</Link><button type="button" disabled={busy} onClick={onClockAction} className={`min-h-11 rounded-xl bg-white font-extrabold disabled:opacity-60 ${clockedIn ? "text-[#EF4444]" : "text-[#0E72ED]"}`}>{busy ? tr("Working…") : clockedIn ? tr("Clock Out") : tr("Clock In")}</button></div>{notice ? <p role="status" className={`mt-3 rounded-xl px-3 py-2 text-sm font-semibold ${/^Successfully/.test(notice) ? "bg-white/15 text-white" : "bg-red-950/25 text-white"}`}>{notice}</p> : null}</section>;
 }
 
 function PendingFormsDialog({ shifts, onClose }: { shifts: TeacherShift[]; onClose: () => void }) {
@@ -719,6 +742,15 @@ function MetricCard({
   );
 }
 
+function LeadershipCell({ label, hours, pay, loading }: { label: string; hours: number; pay: number; loading: boolean }) {
+  return (
+    <div className="px-4 py-3 text-center">
+      <p className="text-base font-black text-[#111827]">{loading ? "..." : `${formatNumber(hours)}h`}</p>
+      <p className="mt-0.5 text-[11px] font-semibold text-[#64748B]">{tr(label)}{loading ? "" : ` · ${money(pay)}`}</p>
+    </div>
+  );
+}
+
 function EarningCell({ label, value }: { label: string; value: string }) {
   return (
     <div className="grid min-h-[52px] place-items-center border-r border-white/20 px-2 py-2 last:border-r-0">
@@ -936,6 +968,7 @@ function normalizeShift(id: string, data: Record<string, unknown>): TeacherShift
     clockOutTime: dateValue(data.clock_out_time ?? data.clockOutTime),
     subject: stringValue(data.subject_display_name ?? data.subjectDisplayName ?? data.subject),
     category: stringValue(data.shift_category ?? data.shiftCategory ?? data.category) || "teaching",
+    leaderRole: stringValue(data.leader_role ?? data.leaderRole),
     teacherName: stringValue(data.teacher_name ?? data.teacherName),
     hourlyRate: numberValue(data.hourly_rate ?? data.hourlyRate, 0),
   };
@@ -960,6 +993,7 @@ function normalizeTimesheet(id: string, data: Record<string, unknown>): TeacherT
     hours,
     pay,
     status: stringValue(data.status).toLowerCase(),
+    section: clockSectionOf(data.shift_category ?? data.shiftCategory),
   };
 }
 
@@ -1064,7 +1098,7 @@ async function dashboardClockIn(user: User, shift: TeacherShift, location: Dashb
   await runTransaction(db, async (transaction) => {
     const currentSnap = await transaction.get(shiftRef); if (!currentSnap.exists()) throw new Error(tr("This shift is no longer available."));
     const current = currentSnap.data() as Record<string, unknown>; if (dateValue(current.clock_in_time ?? current.clockInTime) && !dateValue(current.clock_out_time ?? current.clockOutTime)) throw new Error(tr("You are already clocked in to this shift."));
-    transaction.set(timesheetRef, { teacher_id: user.uid, teacher_email: user.email, teacher_name: shift.teacherName, shift_id: shift.id, shift_category: shift.category, date: dashboardDate(now), student_name: shift.studentNames.join(", ") || shift.title, start_time: dashboardTime(now), end_time: "", total_hours: "00:00", hourly_rate: shift.hourlyRate, pay_rate_source: shift.hourlyRate > 0 ? "teaching_shift_rate" : "timesheet_fallback_rate", is_subject_billable: shift.category === "teaching", description: `Teaching session: ${shift.subject || shift.title} - ${shift.title}`, status: "pending", source: "shift_clock_in", completion_method: "pending", clock_in_timestamp: Timestamp.fromDate(now), clock_in_status: deviationStatus(now, shift.start), clock_in_deviation_minutes: deviationMinutes(now, shift.start), clock_in_platform: "web", clock_in_latitude: location.latitude, clock_in_longitude: location.longitude, clock_in_address: location.address, clock_in_neighborhood: location.neighborhood, shift_title: shift.title, scheduled_start: shift.start ? Timestamp.fromDate(shift.start) : null, scheduled_end: shift.end ? Timestamp.fromDate(shift.end) : null, scheduled_duration_minutes: shift.start && shift.end ? Math.max(0, Math.round((shift.end.getTime() - shift.start.getTime()) / 60_000)) : 0, created_at: serverTimestamp(), updated_at: serverTimestamp() });
+    transaction.set(timesheetRef, { teacher_id: user.uid, teacher_email: user.email, teacher_name: shift.teacherName, shift_id: shift.id, shift_category: shift.category, leader_role: shift.leaderRole || null, date: dashboardDate(now), student_name: shift.studentNames.join(", ") || shift.title, start_time: dashboardTime(now), end_time: "", total_hours: "00:00", hourly_rate: shift.hourlyRate, pay_rate_source: shift.hourlyRate > 0 ? "teaching_shift_rate" : "timesheet_fallback_rate", is_subject_billable: shift.category === "teaching", description: clockSectionOf(shift.category) === "leadership" ? `Leadership shift: ${shift.title}` : `Teaching session: ${shift.subject || shift.title} - ${shift.title}`, status: "pending", source: "shift_clock_in", completion_method: "pending", clock_in_timestamp: Timestamp.fromDate(now), clock_in_status: deviationStatus(now, shift.start), clock_in_deviation_minutes: deviationMinutes(now, shift.start), clock_in_platform: "web", clock_in_latitude: location.latitude, clock_in_longitude: location.longitude, clock_in_address: location.address, clock_in_neighborhood: location.neighborhood, shift_title: shift.title, scheduled_start: shift.start ? Timestamp.fromDate(shift.start) : null, scheduled_end: shift.end ? Timestamp.fromDate(shift.end) : null, scheduled_duration_minutes: shift.start && shift.end ? Math.max(0, Math.round((shift.end.getTime() - shift.start.getTime()) / 60_000)) : 0, created_at: serverTimestamp(), updated_at: serverTimestamp() });
     transaction.update(shiftRef, { last_modified: Timestamp.fromDate(now), status: "active", clock_out_time: null, clock_in_time: Timestamp.fromDate(now), last_clock_in_platform: "web" });
   });
   return tr("Successfully clocked in to {name}", { name: shift.title });
