@@ -24,7 +24,7 @@ import {
   type TeacherAudit,
 } from "@/lib/adminAudit";
 
-import { classPresence, presenceEventOf, type ClassPresence, type MissedClass, type PresenceEvent } from "@/lib/auditPresence";
+import { classPresence, fullestPresence, presenceEventOf, type ClassPresence, type MissedClass, type PresenceEvent } from "@/lib/auditPresence";
 
 type Data = Record<string, unknown>;
 
@@ -64,9 +64,14 @@ export async function loadMissedClassPresence(teacherId: string, classes: readon
   await Promise.all(
     classes.map(async (c) => {
       try {
-        const snap = await getDocs(collection(db, "class_presence_events", c.shiftId, "events"));
-        const events = snap.docs.map((d) => presenceEventOf(d.data())).filter((e): e is PresenceEvent => e !== null);
-        out[c.shiftId] = classPresence(events, teacherId, c.startMs, c.endMs);
+        const records = await Promise.all(
+          [c.shiftId, ...(c.sameHourShiftIds ?? [])].map(async (shiftId) => {
+            const snap = await getDocs(collection(db, "class_presence_events", shiftId, "events"));
+            const events = snap.docs.map((d) => presenceEventOf(d.data())).filter((e): e is PresenceEvent => e !== null);
+            return classPresence(events, teacherId, c.startMs, c.endMs);
+          }),
+        );
+        out[c.shiftId] = fullestPresence(records);
       } catch {
         // Nothing is shown for this class.
       }

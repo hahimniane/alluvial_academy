@@ -17,7 +17,7 @@ import {
   type ClassLogRow,
 } from "@/lib/adminAuditPay";
 import { loadMissedClassPresence } from "@/lib/adminAuditData";
-import { MIN_PRESENCE_MINUTES, taughtWithoutClockIn, type ClassPresence } from "@/lib/auditPresence";
+import { MIN_PRESENCE_MINUTES, sameHourCopies, taughtWithoutClockIn, type ClassPresence } from "@/lib/auditPresence";
 import { askFlutter } from "./bridge";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -372,11 +372,12 @@ function useMissedClassPresence(audit: TeacherAudit, rows: readonly ClassLogRow[
   const [state, setState] = useState<{ auditId: string; byShift: Record<string, ClassPresence> }>({ auditId: "", byShift: {} });
   useEffect(() => {
     let live = true;
+    const copies = sameHourCopies(audit.detailedShifts);
     const missed = rows
       .filter((r) => r.shiftStart !== null && r.statusRaw.toLowerCase().includes("missed"))
       .map((r) => {
         const startMs = (r.shiftStart as Date).getTime();
-        return { shiftId: r.shiftId, startMs, endMs: startMs + r.scheduledHours * 3_600_000 };
+        return { shiftId: r.shiftId, startMs, endMs: startMs + r.scheduledHours * 3_600_000, sameHourShiftIds: copies[r.shiftId] ?? [] };
       });
     void loadMissedClassPresence(audit.teacherId, missed).then((byShift) => {
       if (live) setState({ auditId: audit.id, byShift });
@@ -384,7 +385,7 @@ function useMissedClassPresence(audit: TeacherAudit, rows: readonly ClassLogRow[
     return () => {
       live = false;
     };
-  }, [audit.id, audit.teacherId, rows]);
+  }, [audit.id, audit.teacherId, audit.detailedShifts, rows]);
   return state.auditId === audit.id ? state.byShift : {};
 }
 
