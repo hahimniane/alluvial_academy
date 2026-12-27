@@ -2717,7 +2717,10 @@ const _teacherRescheduleShiftImpl = async (request) => {
  * Teacher Reschedule Future Shifts
  * Updates upcoming shifts for the same class series and, when available, updates template time.
  */
-const teacherRescheduleFutureShifts = onCall({cors: true, invoker: 'public'}, async (request) => {
+const _rescheduleFutureShiftsForTeacher = async (
+  request,
+  {rescheduleLifecycleTasks = _rescheduleShiftLifecycleTasks} = {},
+) => {
   const {
     shiftId,
     studentId,
@@ -2912,12 +2915,33 @@ const teacherRescheduleFutureShifts = onCall({cors: true, invoker: 'public'}, as
         endMs: newStart.plus({minutes: durationMinutes}).toMillis(),
       });
     }
-    const mine = shiftsSnapshot.docs.map((d) => {
+    // A class stored without a start or an end holds no time to clash with.
+    const msOf = (value) => {
+      if (!value) return NaN;
+      const ms = toDate(value).getTime();
+      return Number.isFinite(ms) ? ms : NaN;
+    };
+    // Compared against every class the teacher still has ahead, read by date
+    // so the answer does not depend on how many classes they have in all.
+    // (A class is at most 12 hours long, so one that started earlier is over.)
+    let aheadDocs = shiftsSnapshot.docs;
+    try {
+      const aheadSnap = await db.collection('teaching_shifts')
+        .where('teacher_id', '==', uid)
+        .where('shift_start', '>=', admin.firestore.Timestamp.fromMillis(Date.now() - 12 * 3600e3))
+        .get();
+      aheadDocs = aheadSnap.docs;
+    } catch (err) {
+      const missingIndex = err?.code === 9 &&
+        String(err?.message || '').toLowerCase().includes('index');
+      if (!missingIndex) throw err;
+    }
+    const mine = aheadDocs.map((d) => {
       const x = d.data() || {};
       return {
         id: d.id,
-        startMs: toDate(x.shift_start || x.start_time)?.getTime?.() ?? NaN,
-        endMs: toDate(x.shift_end || x.end_time)?.getTime?.() ?? NaN,
+        startMs: msOf(x.shift_start || x.start_time),
+        endMs: msOf(x.shift_end || x.end_time),
         status: x.status || '',
         name: x.custom_name || x.auto_generated_name || '',
       };
@@ -3027,7 +3051,7 @@ const teacherRescheduleFutureShifts = onCall({cors: true, invoker: 'public'}, as
   let lifecycleRescheduled = 0;
   for (const item of updatedShiftWindows) {
     try {
-      await _rescheduleShiftLifecycleTasks({
+      await rescheduleLifecycleTasks({
         shiftId: item.shiftId,
         newStart: item.newStart,
         newEnd: item.newEnd,
@@ -3050,7 +3074,12 @@ const teacherRescheduleFutureShifts = onCall({cors: true, invoker: 'public'}, as
     timezoneUsed: resolvedWindow.timezone,
     templateId: anchorTemplateId || null,
   };
-});
+};
+
+const teacherRescheduleFutureShifts = onCall(
+  {cors: true, invoker: 'public'},
+  (request) => _rescheduleFutureShiftsForTeacher(request),
+);
 
 /**
  * HTTP handler for Cloud Tasks to send shift/class notification
@@ -3251,6 +3280,7 @@ module.exports = {
     isStampedeDuplicate,
     findClaimConflict,
     findSeriesMoveConflict,
+    _rescheduleFutureShiftsForTeacher,
     _resolveRescheduleWindow,
     notifyTeachersOfPublishedShiftOffer,
     recordShiftTradeEvent,
