@@ -8,7 +8,7 @@
  */
 
 const {__test__} = require('../handlers/shifts');
-const {partitionEntriesForPayment, isStampedeDuplicate, findClaimConflict} = __test__;
+const {partitionEntriesForPayment, isStampedeDuplicate, findClaimConflict, findSeriesMoveConflict} = __test__;
 
 const SHIFT_END = Date.parse('2026-07-30T15:30:00Z');
 
@@ -181,5 +181,48 @@ describe('reschedule window sanity', () => {
   test('a legit cross-midnight class still works', () => {
     const w = resolve('2026-08-24T23:30:00Z', '2026-08-25T00:30:00Z');
     expect(w.durationMinutes).toBe(60);
+  });
+});
+
+describe('moving a whole series to a new time', () => {
+  const at = (day, h, m = 0) =>
+    Date.parse(`2026-09-${String(day).padStart(2, '0')}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00Z`);
+  const NOW = at(1, 0);
+  const cls = (id, day, sh, eh, status = 'scheduled', name = 'Another class') =>
+    ({id, startMs: at(day, sh), endMs: at(day, eh), status, name});
+  // The series: every Wednesday, moved from 14:00 to 18:00.
+  const moved = [
+    {id: 'w1', startMs: at(2, 18), endMs: at(2, 19)},
+    {id: 'w2', startMs: at(9, 18), endMs: at(9, 19)},
+    {id: 'w3', startMs: at(16, 18), endMs: at(16, 19)},
+  ];
+  const oldTimes = [cls('w1', 2, 14, 15), cls('w2', 9, 14, 15), cls('w3', 16, 14, 15)];
+
+  test('a free time moves the whole series', () => {
+    expect(findSeriesMoveConflict(moved, [...oldTimes, cls('x', 9, 19, 20)], NOW)).toBeNull();
+  });
+
+  test('one clashing date refuses the series and names that date and class', () => {
+    const clash = findSeriesMoveConflict(moved, [...oldTimes, cls('x', 9, 18, 19, 'scheduled', 'Quran - Group B')], NOW);
+    expect(clash).toEqual({movedId: 'w2', startMs: at(9, 18), endMs: at(9, 19), conflict: {id: 'x', name: 'Quran - Group B'}});
+  });
+
+  test('the series does not clash with its own old times', () => {
+    // Moving 14:00 -> 14:30 overlaps where each class sits today.
+    const nudged = moved.map((m, i) => ({id: m.id, startMs: at([2, 9, 16][i], 14, 30), endMs: at([2, 9, 16][i], 15, 30)}));
+    expect(findSeriesMoveConflict(nudged, oldTimes, NOW)).toBeNull();
+  });
+
+  test('cancelled classes and classes already over do not block', () => {
+    expect(findSeriesMoveConflict(moved, [...oldTimes, cls('c', 9, 18, 19, 'cancelled')], NOW)).toBeNull();
+    // Over before "now": nothing left to teach there.
+    expect(findSeriesMoveConflict(moved, [...oldTimes, cls('p', 2, 18, 19)], at(3, 0))).toBeNull();
+  });
+
+  test('the earliest clash is the one reported', () => {
+    const early = {id: 'early', startMs: at(2, 18), endMs: at(2, 18, 30), status: 'scheduled', name: 'Short class'};
+    const clash = findSeriesMoveConflict(moved, [...oldTimes, cls('late', 16, 18, 19), early], NOW);
+    expect(clash.movedId).toBe('w1');
+    expect(clash.conflict.id).toBe('early');
   });
 });

@@ -8,6 +8,7 @@ import { PersonPickerField, PersonSelectDialog, type PersonOption } from "@/comp
 import { SubjectManagerDialog } from "@/components/SubjectManagerDialog";
 import { TimezoneSelectorDialog } from "@/components/TimezoneSelectorDialog";
 import { formatTimezoneForDisplay, safeTimezone } from "@/lib/timezones";
+import { skippedClashNote } from "@/lib/teacherClash";
 import {
   type CreateShiftInput,
   type SavedShiftOutcome,
@@ -279,9 +280,10 @@ export function ShiftEditorDialog({
         };
         const outcome = await createWeeklySeriesPerDayTimes(baseInput, groups, report);
         onSaved(
-          groups.length === 1
+          (groups.length === 1
             ? "Repeating class created — it fills in up to 10 weeks ahead."
-            : `Created ${groups.length} repeating classes (one per time) — they fill in up to 10 weeks ahead.`,
+            : `Created ${groups.length} repeating classes (one per time) — they fill in up to 10 weeks ahead.`) +
+            skippedClashNote(outcome.kind === "templates" ? outcome.skippedConflicts : 0),
           outcome,
         );
       } else if (recurrenceType === "onetime") {
@@ -346,7 +348,7 @@ export function ShiftEditorDialog({
         const outcome = await createShift(input);
         onSaved(
           outcome.kind === "template"
-            ? "Repeating class created — it fills in up to 10 weeks ahead."
+            ? `Repeating class created — it fills in up to 10 weeks ahead.${skippedClashNote(outcome.skippedConflicts)}`
             : "Shift created.",
           outcome,
         );

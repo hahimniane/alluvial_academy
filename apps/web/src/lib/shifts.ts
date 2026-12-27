@@ -19,6 +19,7 @@ import { httpsCallable } from "firebase/functions";
 import type { User } from "firebase/auth";
 import { db, functions } from "@/lib/firebase";
 import { safeTimezone } from "@/lib/timezones";
+import { skippedClashCount } from "@/lib/teacherClash";
 
 /**
  * Admin shift scheduling: data access + the business rules that keep the
@@ -460,9 +461,9 @@ export type CreateShiftInput = {
 
 export type SavedShiftOutcome =
   | { kind: "single"; shiftId: string }
-  | { kind: "template"; templateId: string }
+  | { kind: "template"; templateId: string; skippedConflicts: number }
   | { kind: "multi"; shiftIds: string[] }
-  | { kind: "templates"; templateIds: string[] };
+  | { kind: "templates"; templateIds: string[]; skippedConflicts: number };
 
 /**
  * A weekly series whose days don't share one time (Mon 9–10 PM AND Wed 8–9 PM,
@@ -478,6 +479,7 @@ export async function createWeeklySeriesPerDayTimes(
   onProgress?: (done: number, total: number) => void,
 ): Promise<SavedShiftOutcome> {
   const templateIds: string[] = [];
+  let skippedConflicts = 0;
   try {
     for (const group of groups) {
       onProgress?.(templateIds.length, groups.length);
@@ -488,8 +490,10 @@ export async function createWeeklySeriesPerDayTimes(
         recurrenceType: "weekly",
         weeklyDays: group.days,
       });
-      if (outcome.kind === "template") templateIds.push(outcome.templateId);
-      else if (outcome.kind === "single") templateIds.push(outcome.shiftId);
+      if (outcome.kind === "template") {
+        templateIds.push(outcome.templateId);
+        skippedConflicts += outcome.skippedConflicts;
+      } else if (outcome.kind === "single") templateIds.push(outcome.shiftId);
     }
   } catch (error) {
     for (const templateId of templateIds) {
@@ -497,7 +501,7 @@ export async function createWeeklySeriesPerDayTimes(
     }
     throw error;
   }
-  return { kind: "templates", templateIds };
+  return { kind: "templates", templateIds, skippedConflicts };
 }
 
 /** Remove a just-created series completely (used only for rollback). */
@@ -671,9 +675,10 @@ export async function createShift(input: CreateShiftInput): Promise<SavedShiftOu
       : [];
   const monthDays = input.recurrenceType === "monthly" ? [start.getDate()] : [];
   const months = input.recurrenceType === "yearly" ? [start.getMonth() + 1] : [];
+  let skippedConflicts = 0;
   try {
     const call = httpsCallable(functions, "createShiftTemplate");
-    await call({
+    const created = await call({
       base_shift_id: ref.id,
       teacher_id: input.teacher.id,
       teacher_name: input.teacher.displayName,
@@ -713,6 +718,7 @@ export async function createShift(input: CreateShiftInput): Promise<SavedShiftOu
       base_shift_end: end.toISOString(),
       max_days_ahead: 70,
     });
+    skippedConflicts = skippedClashCount(created.data);
   } catch (err) {
     // If template registration fails, don't leave an orphan base shift.
     try {
@@ -722,7 +728,7 @@ export async function createShift(input: CreateShiftInput): Promise<SavedShiftOu
     }
     throw err instanceof Error ? err : new Error("Could not create the recurring series.");
   }
-  return { kind: "template", templateId: ref.id };
+  return { kind: "template", templateId: ref.id, skippedConflicts };
 }
 
 export type EditShiftInput = {

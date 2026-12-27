@@ -3,6 +3,7 @@ import { httpsCallable } from "firebase/functions";
 import { db, functions } from "@/lib/firebase";
 import type { StaffMember } from "@/lib/shifts";
 import { isMissingClassError } from "@/lib/pauseRules";
+import { skippedClashCount } from "@/lib/teacherClash";
 
 /**
  * Recurring shift templates, ported from the Flutter TemplateManagementDialog
@@ -136,7 +137,7 @@ export async function updateTemplateDays(
   weekdays: number[],
   startTime?: string,
   endTime?: string,
-): Promise<void> {
+): Promise<{ skippedConflicts: number }> {
   if (weekdays.length === 0) throw new Error("Pick at least one day.");
   const payload: Record<string, unknown> = {
     templateId,
@@ -152,7 +153,8 @@ export async function updateTemplateDays(
     payload.end_time = endTime;
     payload.duration_minutes = duration;
   }
-  await callTemplate(payload);
+  const result = await callTemplate(payload);
+  return { skippedConflicts: skippedClashCount(result.data) };
 }
 
 /**
