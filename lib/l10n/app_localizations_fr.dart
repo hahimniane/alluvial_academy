@@ -20035,4 +20035,98 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get pauseTeacherFallback => 'Enseignant';
+
+  @override
+  String get announcementsReactionLike => 'J\'aime';
+
+  @override
+  String get announcementsReactionLove => 'J\'adore';
+
+  @override
+  String get announcementsReactionDua => 'Dou\'a';
+
+  @override
+  String get announcementsReactionCelebrate => 'Bravo';
+
+  @override
+  String get announcementsReactionClap => 'Applaudissements';
+
+  @override
+  String get announcementsReply => 'Répondre';
+
+  @override
+  String announcementsYourReplies(int count) {
+    return 'Vos réponses ($count)';
+  }
+
+  @override
+  String get announcementsWriteReply => 'Écrire une réponse';
+
+  @override
+  String get announcementsReplyAudienceNote =>
+      'Seuls les administrateurs de l\'école voient votre réponse.';
+
+  @override
+  String get announcementsReplySend => 'Envoyer';
+
+  @override
+  String get announcementsReplySending => 'Envoi...';
+
+  @override
+  String get announcementsDeleteReply => 'Supprimer la réponse';
+
+  @override
+  String get announcementsReplySendFailed =>
+      'Impossible d\'envoyer votre réponse. Réessayez.';
+
+  @override
+  String get announcementsReplyDeleteFailed =>
+      'Impossible de supprimer cette réponse. Réessayez.';
+
+  @override
+  String get announcementsReplyEmpty => 'Écrivez d\'abord une réponse.';
+
+  @override
+  String announcementsReplyTooLong(int max) {
+    return 'Une réponse peut contenir jusqu\'à $max caractères.';
+  }
+
+  @override
+  String announcementsReplyTooMany(int max) {
+    return 'Vous pouvez envoyer jusqu\'à $max réponses par annonce.';
+  }
+
+  @override
+  String get announcementsUnavailable =>
+      'Cette annonce n\'est plus disponible.';
+
+  @override
+  String get announcementsNotAddressed =>
+      'Cette annonce ne vous est pas adressée.';
+
+  @override
+  String announcementsReplyCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count réponses',
+      one: '1 réponse',
+      zero: '0 réponse',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get announcementsNoReplies => 'Aucune réponse.';
+
+  @override
+  String get announcementsRepliesLoadFailed =>
+      'Impossible de charger les réponses.';
+
+  @override
+  String get announcementsAdminReplyDeleteFailed =>
+      'Impossible de supprimer cette réponse.';
+
+  @override
+  String get announcementsReplyRoleAdmin => 'Administrateur';
 }

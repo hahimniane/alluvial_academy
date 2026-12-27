@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../l10n/app_localizations.dart';
 import '../models/announcement.dart';
 import '../services/announcement_service.dart';
+import 'announcement_feedback.dart';
 
 const _accent = Color(0xFF0386FF);
 const _longBody = 220;
@@ -23,7 +24,8 @@ String announcementByline(BuildContext context, Announcement item) {
 
 /// School announcements addressed to [role] ('teacher', 'student' or
 /// 'parent'): pinned first, then newest, expired ones hidden. An unseen pinned
-/// announcement opens once as a pop-up; closing it records it as seen.
+/// announcement opens once as a pop-up; closing it records it as seen. Each
+/// one carries its reactions and the reader's own replies.
 class AnnouncementsCard extends StatefulWidget {
   const AnnouncementsCard({
     super.key,
@@ -42,6 +44,7 @@ class _AnnouncementsCardState extends State<AnnouncementsCard> {
   bool _loading = true;
   bool _failed = false;
   List<Announcement> _items = const [];
+  Map<String, MyAnnouncementFeedback> _mine = const {};
   final Set<String> _expanded = {};
 
   @override
@@ -56,11 +59,17 @@ class _AnnouncementsCardState extends State<AnnouncementsCard> {
       _failed = false;
     });
     try {
+      // Read alongside the list; without it the reader's own choices are
+      // simply not marked.
+      final own = AnnouncementService.fetchMyFeedback()
+          .catchError((Object _) => const <String, MyAnnouncementFeedback>{});
       final all = await AnnouncementService.fetchForRole(widget.role);
+      final mine = await own;
       final active = activeAnnouncements(all, widget.role, DateTime.now());
       if (!mounted) return;
       setState(() {
         _items = active;
+        _mine = mine;
         _loading = false;
       });
       await _popUnseenPinned(active);
@@ -146,6 +155,11 @@ class _AnnouncementsCardState extends State<AnnouncementsCard> {
               onToggle: () => setState(() {
                 if (!_expanded.remove(item.id)) _expanded.add(item.id);
               }),
+              footer: AnnouncementFeedback(
+                key: ValueKey(item.id),
+                item: item,
+                mine: _mine[item.id] ?? MyAnnouncementFeedback.none,
+              ),
             ),
         ],
       );
