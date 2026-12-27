@@ -78,6 +78,10 @@ class _ClockSectionsPanelState extends State<ClockSectionsPanel> {
   static const _green = Color(0xff10B981);
   static const _amber = Color(0xffF59E0B);
 
+  /// Wide layout: the hours summary beside the clock-in card.
+  static const _summaryWidth = 280.0;
+  static const _clockCardWidth = 560.0;
+
   /// The section on screen once the person picked one, or once the first
   /// load settled which section the screen opens on.
   ClockSection? _picked;
@@ -160,10 +164,13 @@ class _ClockSectionsPanelState extends State<ClockSectionsPanel> {
         final compact = constraints.maxWidth < 700;
         final gutter = compact ? 12.0 : 16.0;
         final summary = _buildSummary(l10n, selected, hours, compact: compact);
-        final clockCard =
-            _buildClockCard(l10n, selected, shown[selected], running, now);
+        final clockCard = _buildClockCard(l10n, selected, shown[selected]);
+        final actionBar =
+            _buildActionBar(l10n, selected, shown[selected], running, now);
         // The timesheet list always keeps room under the summary and the
-        // clock-in card; on a short screen those scroll instead.
+        // clock-in card; on a short screen those scroll instead. The clock
+        // button stays out of that scrolling part, so it is on screen however
+        // short the screen is.
         final height = constraints.maxHeight;
         final headerLimit = height.isFinite
             ? (height - 300 > height * 0.5 ? height - 300 : height * 0.5)
@@ -185,36 +192,76 @@ class _ClockSectionsPanelState extends State<ClockSectionsPanel> {
               ),
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: headerLimit),
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.all(gutter),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (held.length > 1) ...[
-                        _buildSwitch(l10n, selected, attention),
-                        SizedBox(height: gutter),
-                      ],
-                      if (compact) ...[
-                        summary,
-                        SizedBox(height: gutter),
-                        clockCard,
-                      ] else
-                        Row(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Flexible(
+                      child: SingleChildScrollView(
+                        // The button below brings its own gap, which also
+                        // stays when the card above it is cut by scrolling.
+                        padding: EdgeInsets.fromLTRB(
+                          gutter,
+                          gutter,
+                          gutter,
+                          actionBar == null ? gutter : 0,
+                        ),
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            SizedBox(width: 280, child: summary),
-                            SizedBox(width: gutter),
-                            Flexible(
-                              child: ConstrainedBox(
-                                constraints:
-                                    const BoxConstraints(maxWidth: 560),
-                                child: clockCard,
+                            if (held.length > 1) ...[
+                              _buildSwitch(l10n, selected, attention),
+                              SizedBox(height: gutter),
+                            ],
+                            if (compact) ...[
+                              summary,
+                              SizedBox(height: gutter),
+                              clockCard,
+                            ] else
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox(
+                                    width: _summaryWidth,
+                                    child: summary,
+                                  ),
+                                  SizedBox(width: gutter),
+                                  Flexible(
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: _clockCardWidth,
+                                      ),
+                                      child: clockCard,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
                           ],
                         ),
-                    ],
-                  ),
+                      ),
+                    ),
+                    if (actionBar != null)
+                      Padding(
+                        padding:
+                            EdgeInsets.fromLTRB(gutter, 10, gutter, gutter),
+                        child: compact
+                            ? actionBar
+                            // Under the clock-in card, as wide as it is.
+                            : Row(
+                                children: [
+                                  SizedBox(width: _summaryWidth + gutter),
+                                  Flexible(
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: _clockCardWidth,
+                                      ),
+                                      child: actionBar,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      ),
+                  ],
                 ),
               ),
             ),
@@ -384,25 +431,8 @@ class _ClockSectionsPanelState extends State<ClockSectionsPanel> {
     AppLocalizations l10n,
     ClockSection section,
     ClockShift? shift,
-    ClockShift? running,
-    DateTime now,
   ) {
     final teaching = section == ClockSection.teaching;
-
-    _ClockAction? action;
-    var blocked = false;
-    if (shift != null) {
-      if (running != null && running.id == shift.id) {
-        action = _ClockAction.clockOut;
-      } else if (widget.programmedShift?.id != shift.id || running != null) {
-        if (now.isBefore(shift.start)) {
-          action = _ClockAction.program;
-        } else if (now.isBefore(shift.end)) {
-          action = _ClockAction.clockIn;
-        }
-        blocked = running != null;
-      }
-    }
 
     return Container(
       width: double.infinity,
@@ -428,26 +458,62 @@ class _ClockSectionsPanelState extends State<ClockSectionsPanel> {
               teaching ? l10n.clockSectionNoClass : l10n.clockSectionNoDuty,
               style: GoogleFonts.inter(fontSize: 13, color: _muted),
             )
-          else ...[
+          else
             widget.shiftBuilder(context, shift),
-            if (action != null) ...[
-              const SizedBox(height: 10),
-              _buildActionButton(l10n, section, shift, action, blocked),
-            ],
-            if (action != null && blocked && running != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                l10n.clockSectionClockOutFirst(running.name),
-                style: GoogleFonts.inter(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: _muted,
-                ),
-              ),
-            ],
-          ],
         ],
       ),
+    );
+  }
+
+  /// The clock button of the section shown (clock out, clock in or program)
+  /// and, while a session of the other section runs, why it is switched off.
+  /// Null when the section has nothing to press.
+  ///
+  /// It sits under the scrolling part of the header and never inside it:
+  /// people are paid from their clock-outs, so the button is always on
+  /// screen without scrolling.
+  Widget? _buildActionBar(
+    AppLocalizations l10n,
+    ClockSection section,
+    ClockShift? shift,
+    ClockShift? running,
+    DateTime now,
+  ) {
+    if (!widget.clockLoaded || shift == null) return null;
+
+    _ClockAction? action;
+    var blocked = false;
+    if (running != null && running.id == shift.id) {
+      action = _ClockAction.clockOut;
+    } else if (widget.programmedShift?.id != shift.id || running != null) {
+      if (now.isBefore(shift.start)) {
+        action = _ClockAction.program;
+      } else if (now.isBefore(shift.end)) {
+        action = _ClockAction.clockIn;
+      }
+      blocked = running != null;
+    }
+    if (action == null) return null;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildActionButton(l10n, section, shift, action, blocked),
+        if (blocked && running != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            l10n.clockSectionClockOutFirst(running.name),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.inter(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: _muted,
+            ),
+          ),
+        ],
+      ],
     );
   }
 

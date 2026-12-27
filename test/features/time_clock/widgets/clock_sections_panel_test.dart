@@ -57,6 +57,7 @@ Widget _panel({
   bool entriesLoaded = true,
   bool busy = false,
   _Presses? presses,
+  double? cardHeight,
 }) {
   return ClockSectionsPanel(
     shifts: shifts,
@@ -67,7 +68,10 @@ Widget _panel({
     entriesLoaded: entriesLoaded,
     busy: busy,
     now: () => _now,
-    shiftBuilder: (context, shift) => Text('card: ${shift.name}'),
+    shiftBuilder: (context, shift) => SizedBox(
+      height: cardHeight,
+      child: Text('card: ${shift.name}'),
+    ),
     listBuilder: (context, section) => Text('list: ${section.name}'),
     onClockIn: (section) => presses?.clockIns.add(section),
     onClockOut: (shift) => presses?.clockOuts.add(shift.name),
@@ -108,6 +112,53 @@ Future<void> _show(WidgetTester tester, String section) async {
   await tester.tap(find.descendant(of: _switch, matching: find.text(section)));
   await tester.pump();
 }
+
+/// Taller than the status card and the running timer of the real screen, so
+/// the clock-in card cannot fit a short screen without scrolling.
+const _tallCard = 420.0;
+
+/// The short and the narrow screens the clock button has to stay visible on.
+const _tightScreens = [
+  Size(1100, 560),
+  Size(1100, 620),
+  Size(360, 640),
+  Size(375, 667),
+];
+
+/// The widget is wholly on screen and nothing covers or clips it: a touch on
+/// its middle and just inside each of its four edges reaches it. Being laid
+/// out somewhere is not enough, a scrolled-away widget is laid out too.
+void _expectWhollyOnScreen(WidgetTester tester, Finder finder) {
+  expect(finder, findsOneWidget);
+  final target = tester.renderObject(finder);
+  final rect = tester.getRect(finder);
+  final screen = Offset.zero & tester.view.physicalSize;
+  expect(rect.isEmpty, isFalse);
+  expect(
+    screen.contains(rect.topLeft) &&
+        rect.right <= screen.right &&
+        rect.bottom <= screen.bottom,
+    isTrue,
+    reason: '$rect is not inside the screen $screen',
+  );
+
+  final touches = {
+    'middle': rect.center,
+    'top edge': Offset(rect.center.dx, rect.top + 1),
+    'bottom edge': Offset(rect.center.dx, rect.bottom - 1),
+    'left edge': Offset(rect.left + 1, rect.center.dy),
+    'right edge': Offset(rect.right - 1, rect.center.dy),
+  };
+  touches.forEach((where, point) {
+    final reached = tester
+        .hitTestOnBinding(point)
+        .path
+        .any((entry) => entry.target == target);
+    expect(reached, isTrue, reason: 'a touch on the $where does not reach it');
+  });
+}
+
+Finder _button(String label) => find.widgetWithText(ElevatedButton, label);
 
 void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
@@ -557,6 +608,143 @@ void main() {
       expect(find.text('Leadership clock-in'), findsOneWidget);
       expect(_onPressed(tester, 'Clock In Now'), isNotNull);
       expect(find.textContaining('first.'), findsNothing);
+    });
+  });
+
+  group('the clock button stays on screen', () {
+    for (final size in _tightScreens) {
+      final screen = '${size.width.toInt()}x${size.height.toInt()}';
+
+      testWidgets('Clock Out is wholly visible and works on $screen',
+          (tester) async {
+        final presses = _Presses();
+        final running = _shift('Class now', ClockSection.teaching);
+        await _pump(
+          tester,
+          _panel(
+            presses: presses,
+            shifts: [running, _shift('Duty now', ClockSection.leadership)],
+            running: running,
+            entries: [_entry(DateTime(2026, 10, 13, 9), '01:30')],
+            cardHeight: _tallCard,
+          ),
+          size: size,
+        );
+
+        expect(tester.takeException(), isNull);
+        _expectWhollyOnScreen(tester, _button('Clock Out'));
+
+        await tester.tap(_button('Clock Out'));
+        expect(presses.clockOuts, ['Class now']);
+
+        // The timesheet list keeps its room under the header.
+        expect(find.text('list: teaching').hitTestable(), findsOneWidget);
+      });
+
+      testWidgets('Clock In Now is wholly visible and works on $screen',
+          (tester) async {
+        final presses = _Presses();
+        await _pump(
+          tester,
+          _panel(
+            presses: presses,
+            shifts: [
+              _shift('Class now', ClockSection.teaching),
+              _past('Duty B', ClockSection.leadership),
+            ],
+            cardHeight: _tallCard,
+          ),
+          size: size,
+        );
+
+        expect(tester.takeException(), isNull);
+        _expectWhollyOnScreen(tester, _button('Clock In Now'));
+
+        await tester.tap(_button('Clock In Now'));
+        expect(presses.clockIns, [ClockSection.teaching]);
+      });
+
+      testWidgets('Program Clock-In is wholly visible and works on $screen',
+          (tester) async {
+        final presses = _Presses();
+        await _pump(
+          tester,
+          _panel(
+            presses: presses,
+            shifts: [
+              _shift('Class soon', ClockSection.teaching,
+                  start: DateTime(2026, 10, 14, 10, 0, 40)),
+              _past('Duty B', ClockSection.leadership),
+            ],
+            cardHeight: _tallCard,
+          ),
+          size: size,
+        );
+
+        expect(tester.takeException(), isNull);
+        _expectWhollyOnScreen(tester, _button('Program Clock-In'));
+
+        await tester.tap(_button('Program Clock-In'));
+        expect(presses.clockIns, [ClockSection.teaching]);
+      });
+
+      testWidgets(
+          'the switched-off button and its reason are wholly visible on '
+          '$screen', (tester) async {
+        final running = _shift('Class now', ClockSection.teaching);
+        await _pump(
+          tester,
+          _panel(
+            shifts: [running, _shift('Duty now', ClockSection.leadership)],
+            running: running,
+            cardHeight: _tallCard,
+          ),
+          size: size,
+        );
+        await _show(tester, 'Leadership');
+
+        expect(tester.takeException(), isNull);
+        _expectWhollyOnScreen(tester, _button('Clock In Now'));
+        expect(_onPressed(tester, 'Clock In Now'), isNull);
+        _expectWhollyOnScreen(
+          tester,
+          find.text('Clock out of "Class now" first.'),
+        );
+      });
+    }
+
+    testWidgets('the rest of the clock-in card scrolls under it',
+        (tester) async {
+      final running = _shift('Class now', ClockSection.teaching);
+      await _pump(
+        tester,
+        _panel(
+          shifts: [running],
+          running: running,
+          cardHeight: _tallCard,
+        ),
+        size: const Size(360, 640),
+      );
+      final before = tester.getRect(_button('Clock Out'));
+
+      await tester.drag(find.text('card: Class now'), const Offset(0, -200));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(tester.getRect(_button('Clock Out')), before);
+      _expectWhollyOnScreen(tester, _button('Clock Out'));
+    });
+
+    testWidgets('a short card leaves the button right under it',
+        (tester) async {
+      final running = _shift('Class now', ClockSection.teaching);
+      await _pump(tester, _panel(shifts: [running], running: running));
+
+      _expectWhollyOnScreen(tester, _button('Clock Out'));
+      final card = tester.getRect(find.text('card: Class now'));
+      final button = tester.getRect(_button('Clock Out'));
+      expect(button.top, greaterThan(card.bottom));
+      expect(button.top - card.bottom, lessThan(60));
     });
   });
 
