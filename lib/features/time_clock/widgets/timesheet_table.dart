@@ -8,6 +8,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../../core/constants/app_constants.dart' as constants;
 import '../models/timesheet_entry.dart';
+import '../services/clock_section_entries.dart';
+import '../services/clock_sections.dart';
 import 'package:alluwalacademyadmin/features/shift_management/services/location_service.dart';
 import 'package:alluwalacademyadmin/core/utils/export_helpers.dart';
 
@@ -18,9 +20,22 @@ import 'package:alluwalacademyadmin/l10n/app_localizations.dart';
 class TimesheetTable extends StatefulWidget {
   final List<dynamic>? clockInEntries;
 
+  /// Lists only this section's timesheets; the filter, the export and "submit
+  /// drafts" then act on that section. Null lists every timesheet.
+  final ClockSection? section;
+
+  /// Receives every timesheet of the person, all sections, after each load.
+  final ValueChanged<List<TimesheetEntry>>? onEntriesLoaded;
+
+  /// Replaces the Firestore read. Tests pass their own rows here.
+  final Future<List<TimesheetEntry>> Function()? loadEntries;
+
   const TimesheetTable({
     super.key,
     this.clockInEntries,
+    this.section,
+    this.onEntriesLoaded,
+    this.loadEntries,
   });
 
   @override
@@ -85,14 +100,23 @@ class _TimesheetTableState extends State<TimesheetTable>
     // Refresh data when clock-in entries change
     if (widget.clockInEntries != oldWidget.clockInEntries) {
       _loadTimesheetData();
+    } else if (widget.section != oldWidget.section) {
+      _applyFilterAndRefresh();
     }
+  }
+
+  /// The loaded timesheets of the section this table shows.
+  List<TimesheetEntry> get _sectionEntries {
+    final section = widget.section;
+    if (section == null) return timesheetData;
+    return timesheetData.where((e) => e.clockSection == section).toList();
   }
 
   void _loadTimesheetData() {
     // Load saved timesheet entries from Firebase first
     AppLogger.debug(
         'TimesheetTable: Loading timesheet entries from Firebase...');
-    _loadSavedTimesheetEntries().then((savedEntries) {
+    (widget.loadEntries ?? _loadSavedTimesheetEntries)().then((savedEntries) {
       if (!mounted) return;
 
       // Convert clock-in entries to timesheet format (only if not already in Firebase)
@@ -131,17 +155,11 @@ class _TimesheetTableState extends State<TimesheetTable>
         }
       }
 
-      setState(() {
-        // Combine Firebase entries (priority) with unique clock-in entries
-        timesheetData = [...savedEntries, ...clockInData];
-        _timesheetDataSource = TimesheetDataSource(
-          context: context,
-          timesheetData: timesheetData,
-          onEdit: _editEntry,
-          onView: _viewEntry,
-          onSubmit: _submitEntry,
-        );
-      });
+      // Combine Firebase entries (priority) with unique clock-in entries
+      timesheetData = [...savedEntries, ...clockInData];
+      sortTimesheetRowsNewestFirst(timesheetData);
+      _applyFilterAndRefresh();
+      widget.onEntriesLoaded?.call(List.unmodifiable(timesheetData));
     });
   }
 
@@ -203,17 +221,9 @@ class _TimesheetTableState extends State<TimesheetTable>
           clockOutLatitude: data['clock_out_latitude'] as double?,
           clockOutLongitude: data['clock_out_longitude'] as double?,
           clockOutAddress: data['clock_out_address'] as String?,
+          rawDocumentData: data,
         ));
       }
-
-      // Sort by created_at if available, otherwise by date
-      entries.sort((a, b) {
-        try {
-          return b.date.compareTo(a.date); // Most recent first
-        } catch (e) {
-          return 0;
-        }
-      });
 
       AppLogger.error(
           'TimesheetTable: ✅ Successfully loaded ${entries.length} timesheet entries');
@@ -1050,7 +1060,7 @@ class _TimesheetTableState extends State<TimesheetTable>
   }
 
   Widget _buildSubmitButton() {
-    final drafts = timesheetData
+    final drafts = _sectionEntries
         .where((e) => e.status == TimesheetStatus.draft && e.documentId != null)
         .toList();
     if (drafts.isEmpty) {
@@ -1162,7 +1172,7 @@ class _TimesheetTableState extends State<TimesheetTable>
   }
 
   void _applyFilterAndRefresh() {
-    List<TimesheetEntry> filtered = List.of(timesheetData);
+    List<TimesheetEntry> filtered = List.of(_sectionEntries);
 
     DateTime now = DateTime.now();
     DateFormat fmt = DateFormat('MMM dd, yyyy');
@@ -1185,9 +1195,7 @@ class _TimesheetTableState extends State<TimesheetTable>
         filtered = filtered.where((e) => inRange(e, start, end)).toList();
         break;
       case 'This Week':
-        final weekday = now.weekday; // 1=Mon
-        final start = DateTime(now.year, now.month, now.day)
-            .subtract(Duration(days: weekday - 1));
+        final start = clockWeekStart(now);
         final end = start
             .add(const Duration(days: 7))
             .subtract(const Duration(milliseconds: 1));
@@ -1250,6 +1258,47 @@ class TimesheetDataSource extends DataGridSource {
 
   @override
   List<DataGridRow> get rows => _timesheetData;
+
+  /// Every cell holds the whole timesheet, so a column is ordered by what it
+  /// shows: the date column by the real clock-in date, the others by text.
+  @override
+  int compare(DataGridRow? a, DataGridRow? b, SortColumnDetails sortColumn) {
+    final first = a?.getCells().first.value as TimesheetEntry?;
+    final second = b?.getCells().first.value as TimesheetEntry?;
+    if (first == null || second == null) return 0;
+    final ascending =
+        sortColumn.sortDirection == DataGridSortDirection.ascending;
+    if (sortColumn.name == 'date') {
+      final newestFirst = compareClockInNewestFirst(
+        clockEntryOfTimesheetRow(first).clockIn,
+        clockEntryOfTimesheetRow(second).clockIn,
+      );
+      return ascending ? -newestFirst : newestFirst;
+    }
+    String shown(TimesheetEntry e) {
+      switch (sortColumn.name) {
+        case 'subject':
+          return e.subject;
+        case 'start':
+          return e.start;
+        case 'end':
+          return e.end;
+        case 'totalHours':
+          return e.totalHours;
+        case 'inLocation':
+          return e.clockInAddress ?? '';
+        case 'outLocation':
+          return e.clockOutAddress ?? '';
+        case 'status':
+          return e.status.name;
+        default:
+          return '';
+      }
+    }
+
+    final byText = shown(first).toLowerCase().compareTo(shown(second).toLowerCase());
+    return ascending ? byText : -byText;
+  }
 
   @override
   DataGridRowAdapter? buildRow(DataGridRow row) {

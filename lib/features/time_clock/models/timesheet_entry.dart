@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'package:alluwalacademyadmin/features/time_clock/enums/timesheet_enums.dart';
+import 'package:alluwalacademyadmin/features/time_clock/services/clock_sections.dart';
 
 class TimesheetEntry {
   final String? documentId; // Firebase document ID for updates
@@ -85,6 +86,10 @@ class TimesheetEntry {
         (raw?['shift_category'] ?? '').toString().trim().toLowerCase();
     return category.isNotEmpty && category != 'teaching';
   }
+
+  /// The time clock section this timesheet is listed and totalled under.
+  ClockSection get clockSection =>
+      isLeadership ? ClockSection.leadership : ClockSection.teaching;
 
   const TimesheetEntry({
     this.documentId,

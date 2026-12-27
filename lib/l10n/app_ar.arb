@@ -7119,5 +7119,17 @@
   "announcementsTitleTooLong": "يمكن أن يصل العنوان إلى {max} حرفاً.",
   "announcementsMessageTooLong": "يمكن أن تصل الرسالة إلى {max} حرفاً.",
   "announcementsShownUntil": "معروض حتى {date}",
-  "announcementsEnded": "انتهى في {date}"
+  "announcementsEnded": "انتهى في {date}",
+  "clockSectionTeaching": "التدريس",
+  "clockSectionLeadership": "القيادة",
+  "clockSectionTeachingHours": "ساعات التدريس",
+  "clockSectionLeadershipHours": "ساعات القيادة",
+  "clockSectionThisMonth": "هذا الشهر",
+  "clockSectionTeachingClockIn": "تسجيل الدخول للتدريس",
+  "clockSectionLeadershipClockIn": "تسجيل الدخول للقيادة",
+  "clockSectionNoClass": "لا توجد حصة لتسجيل الدخول إليها حالياً.",
+  "clockSectionNoDuty": "لا توجد مهمة قيادية لتسجيل الدخول إليها حالياً.",
+  "clockSectionClockOutFirst": "سجّل الخروج من «{name}» أولاً.",
+  "clockSectionInProgress": "قيد التنفيذ",
+  "clockSectionClockInNow": "سجّل الدخول الآن"
 }

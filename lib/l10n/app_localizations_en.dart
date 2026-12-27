@@ -19474,4 +19474,43 @@ class AppLocalizationsEn extends AppLocalizations {
   String announcementsEnded(String date) {
     return 'Ended $date';
   }
+
+  @override
+  String get clockSectionTeaching => 'Teaching';
+
+  @override
+  String get clockSectionLeadership => 'Leadership';
+
+  @override
+  String get clockSectionTeachingHours => 'Teaching hours';
+
+  @override
+  String get clockSectionLeadershipHours => 'Leadership hours';
+
+  @override
+  String get clockSectionThisMonth => 'This month';
+
+  @override
+  String get clockSectionTeachingClockIn => 'Teaching clock-in';
+
+  @override
+  String get clockSectionLeadershipClockIn => 'Leadership clock-in';
+
+  @override
+  String get clockSectionNoClass => 'No class to clock into right now.';
+
+  @override
+  String get clockSectionNoDuty =>
+      'No leadership duty to clock into right now.';
+
+  @override
+  String clockSectionClockOutFirst(String name) {
+    return 'Clock out of \"$name\" first.';
+  }
+
+  @override
+  String get clockSectionInProgress => 'In progress';
+
+  @override
+  String get clockSectionClockInNow => 'Clock in now';
 }

@@ -5,6 +5,8 @@
 // work hours against pre-scheduled teaching shifts.
 //
 // KEY FEATURES:
+// - Teaching and Leadership kept apart: each has its own hours summary, its own
+//   clock-in card and its own timesheet list; one session runs at a time
 // - Shift-based clock-in/clock-out (teachers can only clock in during scheduled shifts)
 // - Location verification for both clock-in and clock-out
 // - Session persistence (resumes active sessions across app restarts)
@@ -30,6 +32,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/timesheet_entry.dart';
+import '../services/clock_section_entries.dart';
+import '../widgets/clock_sections_panel.dart';
 import '../widgets/timesheet_table.dart' show TimesheetTable;
 import '../widgets/mobile_timesheet_view.dart' show MobileTimesheetView;
 import '../widgets/readiness_form_prompt_dialog.dart';
@@ -153,6 +158,9 @@ class _TimeClockScreenState extends State<TimeClockScreen>
   /// Timer to refresh UI every second (to show/hide buttons based on time)
   Timer? _uiRefreshTimer;
 
+  /// Timer that re-reads the classes and duties while not clocked in
+  Timer? _shiftCheckTimer;
+
   // ============================================================================
   // STATE VARIABLES - UI Components
   // ============================================================================
@@ -164,6 +172,40 @@ class _TimeClockScreenState extends State<TimeClockScreen>
   /// Key to access and refresh the TimesheetTable widget
   final GlobalKey<State<TimesheetTable>> _timesheetTableKey =
       GlobalKey<State<TimesheetTable>>();
+
+  /// Tells the phone timesheet list to reload
+  final ValueNotifier<int> _timesheetReload = ValueNotifier<int>(0);
+
+  // ============================================================================
+  // STATE VARIABLES - Teaching and Leadership sections
+  // ============================================================================
+  // Teaching time and leadership time are clocked, listed and totalled apart.
+
+  /// Every class and duty of the person, as last read
+  List<TeachingShift> _shifts = const [];
+
+  /// The same classes and duties in the plain form the sections work with
+  List<ClockShift> _clockShifts = const [];
+
+  /// True once the classes, duties and any open session have been read once
+  bool _clockLoaded = false;
+
+  /// Every clock-in of the person, as reported by the timesheet list
+  List<ClockEntry> _entries = const [];
+
+  /// True once the timesheet list has reported its first load
+  bool _entriesLoaded = false;
+
+  /// The resume that is in flight, so a second caller waits for it
+  Future<void>? _sessionResume;
+
+  /// The open session the periodic check already tried to bring on screen
+  String? _openSessionShown;
+
+  /// The timesheet list on screen, and what it was built for
+  Widget? _timesheetList;
+  ClockSection? _timesheetListSection;
+  bool? _timesheetListIsMobile;
 
   // ============================================================================
   // COMPUTED PROPERTIES
@@ -293,7 +335,7 @@ class _TimeClockScreenState extends State<TimeClockScreen>
     // Periodically check shift availability to enable 1-minute early clock-in
     // This ensures the button becomes active when the clock-in window opens
     // Works on both iOS and Android consistently
-    Timer.periodic(const Duration(seconds: 5), (timer) {
+    _shiftCheckTimer = Timer.periodic(const Duration(seconds: 5), (timer) {
       if (!_isClockingIn && !_isCheckingShift && mounted) {
         _checkForActiveShift();
       }
@@ -311,8 +353,17 @@ class _TimeClockScreenState extends State<TimeClockScreen>
   /// 2. Resume open session second (may update _currentShift from database)
   Future<void> _initializeShiftAndSession() async {
     _debugLog('Starting initialization sequence');
-    await _checkForActiveShift();
-    await _resumeOpenSession();
+    try {
+      await _checkForActiveShift();
+      await _resumeOpenSession();
+    } finally {
+      // Only now is it known which section the screen opens on.
+      if (mounted) {
+        setState(() {
+          _clockLoaded = true;
+        });
+      }
+    }
     _debugLog('Initialization sequence completed');
   }
 
@@ -348,7 +399,15 @@ class _TimeClockScreenState extends State<TimeClockScreen>
   /// - Clock-in time
   /// - Elapsed time counter
   /// - Auto-logout timer
-  Future<void> _resumeOpenSession() async {
+  ///
+  /// One resume runs at a time; a second caller gets the one in flight.
+  Future<void> _resumeOpenSession() {
+    return _sessionResume ??= _readOpenSession().whenComplete(() {
+      _sessionResume = null;
+    });
+  }
+
+  Future<void> _readOpenSession() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       _debugLog('No authenticated user, skipping resume');
@@ -487,14 +546,16 @@ class _TimeClockScreenState extends State<TimeClockScreen>
     }
   }
 
-  /// Checks for available shifts the user can clock into
+  /// Reads the classes and duties the user can clock into
   ///
   /// This is called:
   /// - On app initialization
   /// - When app returns to foreground
+  /// - Every few seconds while not clocked in, so a clock-in window that
+  ///   opens shows up without a reload
   ///
-  /// Queries ShiftTimesheetService to find any valid shift within the allowed
-  /// clock-in window. If found, stores it in _currentShift so the user can clock in.
+  /// Each section's card then offers its own class or duty: the one whose
+  /// clock-in window is open, earliest start first.
   Future<void> _checkForActiveShift() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
@@ -504,36 +565,61 @@ class _TimeClockScreenState extends State<TimeClockScreen>
 
     try {
       _debugLog('Checking for active shift');
-      // Check if teacher has any valid shift
-      final shiftResult =
-          await ShiftTimesheetService.getValidShiftForClockIn(user.uid);
+      final clockIn = await ShiftTimesheetService.loadClockInState(user.uid);
+      if (!mounted) return;
 
-      if (mounted) {
-        final shift = shiftResult['shift'] as TeachingShift?;
+      setState(() {
+        _shifts = clockIn.shifts;
+        _clockShifts =
+            clockIn.shifts.map(ShiftTimesheetService.clockShiftOf).toList();
+      });
 
-        if (shift != null) {
-          setState(() {
-            _currentShift = shift;
-          });
+      // A session is open: nothing may be started beside it. One started
+      // elsewhere (the phone, another tab) is brought on screen, once.
+      final open = clockIn.active;
+      if (open != null) {
+        _debugLog('Found available shift: ${open.displayName}');
+        if (!_isClockingIn &&
+            !_isGettingLocation &&
+            !_hasExplicitlyClockedOut &&
+            _openSessionShown != open.id) {
+          _openSessionShown = open.id;
+          _resumeOpenSession();
+        }
+        return;
+      }
+      _openSessionShown = null;
 
-          _debugLog('Found available shift: ${shift.displayName}');
+      // The class or duty each section offers right now
+      final offered = <TeachingShift>[
+        for (final section in ClockSection.values)
+          ...ShiftTimesheetService.shiftsOpenForClockIn(
+            clockIn.shifts,
+            section: section,
+          ).take(1),
+      ];
+      if (offered.isEmpty) {
+        _debugLog('No valid shift found');
+        return;
+      }
 
-          // Check for persisted programmed start
-          try {
-            final prefs = await SharedPreferences.getInstance();
-            final isProgrammed =
-                prefs.getBool('programmed_start_${shift.id}') ?? false;
+      for (final shift in offered) {
+        _debugLog('Found available shift: ${shift.displayName}');
 
-            if (isProgrammed && !_isClockingIn && !_isProgrammedToStart) {
-              _debugLog(
-                  'Found persisted programmed state for shift ${shift.id}');
-              _programAutoStart(shift);
-            }
-          } catch (e) {
-            _debugLog('Error checking programmed state: $e', isError: true);
+        // Check for persisted programmed start
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          final isProgrammed =
+              prefs.getBool('programmed_start_${shift.id}') ?? false;
+          if (!mounted) return;
+
+          if (isProgrammed && !_isClockingIn && !_isProgrammedToStart) {
+            _debugLog('Found persisted programmed state for shift ${shift.id}');
+            _programAutoStart(shift);
+            break;
           }
-        } else {
-          _debugLog('No valid shift found');
+        } catch (e) {
+          _debugLog('Error checking programmed state: $e', isError: true);
         }
       }
     } catch (e) {
@@ -553,6 +639,8 @@ class _TimeClockScreenState extends State<TimeClockScreen>
     _autoLogoutTimer?.cancel();
     _programTimer?.cancel();
     _uiRefreshTimer?.cancel();
+    _shiftCheckTimer?.cancel();
+    _timesheetReload.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -769,6 +857,17 @@ class _TimeClockScreenState extends State<TimeClockScreen>
     // Call refresh on the TimesheetTable widget
     _debugLog('Refreshing timesheet data');
     TimesheetTable.refreshData(_timesheetTableKey);
+    _timesheetReload.value++;
+  }
+
+  /// The timesheet list hands over what it loaded, so the hours summaries
+  /// and the list always come from the same rows without a second read.
+  void _onTimesheetsLoaded(List<TimesheetEntry> rows) {
+    if (!mounted) return;
+    setState(() {
+      _entries = rows.map(clockEntryOfTimesheetRow).toList();
+      _entriesLoaded = true;
+    });
   }
 
   // ============================================================================
@@ -776,51 +875,41 @@ class _TimeClockScreenState extends State<TimeClockScreen>
   // ============================================================================
   // These methods orchestrate the clock-in and clock-out process
 
-  /// Main handler for the clock-in/out button press
+  /// Handler for the clock-in button of a section's card
   ///
-  /// This method determines the current state and takes appropriate action:
-  /// - If clocked in -> proceed to clock out
-  /// - If not clocked in -> check for valid shift and start session
-  ///
-  /// The method intelligently decides between clock-in and clock-out based on
-  /// both UI state (_isClockingIn) and shift state (_currentShift)
-  void _handleClockInOut() async {
+  /// Only one session runs at a time: while a session is running the other
+  /// section's button is disabled, and a press that still gets here is ignored.
+  void _handleClockIn(ClockSection section) {
     _debugLog(
-        'handleClockInOut called - isClockingIn=$_isClockingIn, hasShift=${_currentShift != null}');
+        'handleClockIn called for ${section.name} - isClockingIn=$_isClockingIn');
+    if (_isClockingIn) return;
+    _checkShiftAndStartSession(section);
+  }
 
-    // Check if we already have a shift and determine action
-    if (_currentShift != null &&
-        _currentShift!.isClockedIn &&
-        _currentShift!.canClockOut) {
-      // Already clocked in, proceed directly to clock out
-      _debugLog('User is clocked in, proceeding to clock out');
+  /// Handler for the clock-out button of the running session
+  void _handleClockOut() {
+    _debugLog(
+        'handleClockOut called - isClockingIn=$_isClockingIn, hasShift=${_currentShift != null}');
+    if (_isClockingIn && _currentShift != null) {
       _proceedToClockOut(_currentShift!);
-    } else if (_isClockingIn) {
-      // Currently in a clocked-in session, clock out
-      _debugLog('Currently clocking in, proceeding to clock out');
-      if (_currentShift != null) {
-        _proceedToClockOut(_currentShift!);
-      }
-    } else {
-      // Need to check for shift and start session
-      _debugLog('No active session, checking for shifts to clock in');
-      _checkShiftAndStartSession();
     }
   }
 
   /// Checks for valid shift and starts a new clock-in session
   ///
   /// This is the first step in the clock-in flow:
-  /// 1. Queries backend for valid shift using ShiftTimesheetService
+  /// 1. Queries backend for the class or duty of [section] to clock into,
+  ///    using ShiftTimesheetService
   /// 2. Validates the shift status and permissions
   /// 3. If valid, proceeds to location check and clock-in
   /// 4. If invalid or already clocked in, shows appropriate dialog
   ///
   /// Possible outcomes:
   /// - No shift available -> Show "No Active Shift" dialog
+  /// - A session is open under the other section -> ask to clock out of it
   /// - Already clocked in -> Show "Already Clocked In" dialog
   /// - Valid shift -> Proceed to _startTeachingSession()
-  void _checkShiftAndStartSession() async {
+  void _checkShiftAndStartSession(ClockSection section) async {
     if (!mounted) return;
 
     setState(() {
@@ -835,9 +924,12 @@ class _TimeClockScreenState extends State<TimeClockScreen>
       }
 
       _debugLog('Checking for valid shift for clock-in');
-      // Check for valid shift first
-      final shiftResult =
-          await ShiftTimesheetService.getValidShiftForClockIn(user.uid);
+      // Check for valid shift first. An open session always comes back first,
+      // whatever its section.
+      final shiftResult = await ShiftTimesheetService.getValidShiftForClockIn(
+        user.uid,
+        section: section,
+      );
 
       if (!mounted) return;
 
@@ -861,21 +953,33 @@ class _TimeClockScreenState extends State<TimeClockScreen>
         return;
       }
 
+      if (canClockOut && !canClockIn) {
+        // Teacher has an active timesheet (is currently clocked in)
+        _debugLog('Teacher already has active timesheet');
+        if (ShiftTimesheetService.sectionOfShift(shift) != section) {
+          _refuseSecondSession(shift);
+          return;
+        }
+        setState(() {
+          _currentShift = shift;
+        });
+        _showAlreadyClockedInDialog(shift);
+        return;
+      }
+
+      // One class or duty is engaged at a time: a start programmed for
+      // another one is dropped before this one begins.
+      await _dropProgrammedStartExcept(shift.id);
+      if (!mounted) return;
+
       // Store the current shift
       setState(() {
         _currentShift = shift;
       });
 
-      if (canClockOut && !canClockIn) {
-        // Teacher has an active timesheet (is currently clocked in)
-        _debugLog('Teacher already has active timesheet');
-        _showAlreadyClockedInDialog(shift);
-        return;
-      }
-
       if (canProgramClockIn) {
         // Program auto-start
-        _programAutoStart(shift!);
+        _programAutoStart(shift);
       } else if (canClockIn) {
         // Proceed with location check and clock-in (no student selection needed)
         _startTeachingSession();
@@ -891,6 +995,47 @@ class _TimeClockScreenState extends State<TimeClockScreen>
       });
 
       _showNoShiftDialog('Error checking shift availability: $e');
+    }
+  }
+
+  /// A session is still open under the other section, so nothing else can be
+  /// clocked into. Says which one to clock out of and brings it on screen.
+  void _refuseSecondSession(TeachingShift open) {
+    _debugLog('Refusing clock-in - a session is still open on ${open.id}');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(AppLocalizations.of(context)!
+            .clockSectionClockOutFirst(open.displayName)),
+        backgroundColor: Colors.orange,
+        duration: const Duration(seconds: 4),
+      ),
+    );
+    if (!_isClockingIn) {
+      _hasExplicitlyClockedOut = false;
+      _resumeOpenSession();
+    }
+  }
+
+  /// Drops a pending programmed start unless it is for [shiftId]
+  Future<void> _dropProgrammedStartExcept(String shiftId) async {
+    final pending = _currentShift;
+    if (!_isProgrammedToStart || pending == null || pending.id == shiftId) {
+      return;
+    }
+
+    _debugLog('Dropping programmed start for shift ${pending.id}');
+    _programTimer?.cancel();
+    _programTimer = null;
+    setState(() {
+      _isProgrammedToStart = false;
+      _timeUntilAutoStart = "";
+    });
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('programmed_start_${pending.id}');
+    } catch (e) {
+      _debugLog('Failed to clear programmed state: $e', isError: true);
     }
   }
 
@@ -961,8 +1106,16 @@ class _TimeClockScreenState extends State<TimeClockScreen>
           prefs.remove('programmed_start_${shift.id}');
         });
 
-        if (mounted) {
+        if (mounted && _isClockingIn) {
+          // Another session is running: one session at a time.
+          _debugLog('Auto-start skipped - a session is already running');
           setState(() {
+            _isProgrammedToStart = false;
+            _timeUntilAutoStart = "";
+          });
+        } else if (mounted) {
+          setState(() {
+            _currentShift = shift;
             _timeUntilAutoStart = "Clocking In...";
           });
           // Use isAutoStart: true to proceed automatically even if location fails
@@ -1976,15 +2129,13 @@ class _TimeClockScreenState extends State<TimeClockScreen>
 
   /// Builds the main UI for the time clock screen
   ///
-  /// The UI structure:
-  /// 1. Header section:
-  ///    - Shift info card (when shift is available)
-  ///    - Clock status display (when clocked in)
-  /// 2. Main content:
-  ///    - Timesheet table (desktop) or cards (mobile)
-  /// 3. Floating action button:
-  ///    - Clock In button (when shift available and not clocked in)
-  ///    - Clock Out button (when clocked in)
+  /// The UI structure (see [ClockSectionsPanel]):
+  /// 1. A Teaching | Leadership switch, for a person who has both
+  /// 2. For the section shown:
+  ///    - its hours summary (this week, this month)
+  ///    - its clock-in card: the running session, the programmed start or
+  ///      the class or duty to clock into, with the clock button
+  ///    - its timesheet list: table (desktop) or cards (mobile)
   ///
   /// The UI adapts based on:
   /// - Platform (mobile vs desktop)
@@ -1992,514 +2143,377 @@ class _TimeClockScreenState extends State<TimeClockScreen>
   /// - Shift availability
   @override
   Widget build(BuildContext context) {
-    // Calculate if we're in the program window (before shift start but within 1 min)
-    final nowUtc = DateTime.now().toUtc();
-    final shiftStartUtc = _currentShift?.shiftStart.toUtc();
-    final shiftEndUtc = _currentShift?.shiftEnd.toUtc();
-
-    // Shift has started: current time is at or after shift start
-    final shiftHasStarted = _currentShift != null &&
-        shiftStartUtc != null &&
-        !nowUtc.isBefore(shiftStartUtc);
-
-    // Shift is still active: current time is before shift end
-    final shiftIsStillActive = _currentShift != null &&
-        shiftEndUtc != null &&
-        nowUtc.isBefore(shiftEndUtc);
-
-    // In program window: 1 min before shift start until shift start (BEFORE shift starts)
-    final isInProgramWindow = _currentShift != null &&
-        shiftStartUtc != null &&
-        nowUtc.isBefore(shiftStartUtc) && // Must be BEFORE shift start
-        _currentShift!.canClockIn; // canClockIn is true 1 min before
-
-    // Show "Program Clock In" button ONLY when:
-    // - In the program window (before shift starts)
-    // - Not already programmed
-    // - Not already clocked in
-    final showProgramButton =
-        isInProgramWindow && !_isProgrammedToStart && !_isClockingIn;
-
-    // Show "Clock In Now" button when:
-    // - Shift has started
-    // - Shift is still active (not ended)
-    // - User is not currently clocked in
-    // - Not in programmed mode (countdown is active)
-    final showClockInButton = shiftHasStarted &&
-        shiftIsStillActive &&
-        !_isClockingIn &&
-        !_isProgrammedToStart;
-
-    // Show "Clock Out" button when:
-    // - User is currently clocked in
-    final showClockOutButton = _isClockingIn && _currentShift != null;
-
-    final showActionButton =
-        showProgramButton || showClockInButton || showClockOutButton;
+    final engaged = _currentShift;
+    final running = _isClockingIn && engaged != null
+        ? ShiftTimesheetService.clockShiftOf(engaged)
+        : null;
+    final programmed = !_isClockingIn && _isProgrammedToStart && engaged != null
+        ? ShiftTimesheetService.clockShiftOf(engaged)
+        : null;
 
     return Scaffold(
       backgroundColor: const Color(0xffF8FAFC),
       body: ScrollNotificationObserver(
         child: SelectionArea(
-          child: Column(
-            children: [
-          // Header section with clock status
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.04),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Column(
-              children: [
-                // Show shift card when shift is available and not expired
-                if (_currentShift != null && !_currentShift!.hasExpired)
-                  Builder(
-                    builder: (context) {
-                      // Determine shift status for card styling
-                      final cardShiftHasStarted =
-                          !nowUtc.isBefore(_currentShift!.shiftStart.toUtc());
-                      final cardShiftIsActive =
-                          cardShiftHasStarted && !_currentShift!.hasExpired;
-                      final isReadyToProgram =
-                          isInProgramWindow && !_isProgrammedToStart;
-
-                      // Determine colors based on state
-                      Color cardColor;
-                      Color accentColor;
-                      String statusText;
-
-                      if (_isProgrammedToStart) {
-                        cardColor = const Color(0xffEFF6FF); // Light blue
-                        accentColor = const Color(0xff3B82F6); // Blue
-                        statusText = 'Programmed';
-                      } else if (_isClockingIn) {
-                        cardColor = const Color(0xffF0FDF4); // Light green
-                        accentColor = const Color(0xff10B981); // Green
-                        statusText = 'In Progress';
-                      } else if (cardShiftIsActive) {
-                        cardColor = const Color(0xffF0FDF4); // Light green
-                        accentColor = const Color(0xff10B981); // Green
-                        statusText = 'Active Shift';
-                      } else if (isReadyToProgram) {
-                        cardColor = const Color(0xffEFF6FF); // Light blue
-                        accentColor = const Color(0xff3B82F6); // Blue
-                        statusText = 'Ready to Program';
-                      } else {
-                        cardColor = const Color(0xffFEF3C7); // Light yellow
-                        accentColor = Colors.orange;
-                        statusText = _currentShift!.hasExpired
-                            ? 'Shift Ended'
-                            : 'Upcoming Shift';
-                      }
-
-                      return Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: _isMobile ? 12 : 16,
-                          vertical: _isMobile ? 8 : 12,
-                        ),
-                        child: Card(
-                          elevation: 0,
-                          color: cardColor,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            side: BorderSide(
-                              color: accentColor.withOpacity(0.2),
-                              width: 1,
-                            ),
-                          ),
-                          child: Padding(
-                            padding: EdgeInsets.all(_isMobile ? 12 : 16),
-                            child: Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color: accentColor.withOpacity(0.15),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Icon(
-                                    _isProgrammedToStart
-                                        ? Icons.schedule
-                                        : Icons.school,
-                                    color: accentColor,
-                                    size: _isMobile ? 24 : 28,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Text(
-                                            statusText,
-                                            style: GoogleFonts.inter(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w600,
-                                              color: accentColor,
-                                              letterSpacing: 0.5,
-                                            ),
-                                          ),
-                                          if (cardShiftIsActive ||
-                                              _isProgrammedToStart ||
-                                              _isClockingIn) ...[
-                                            const SizedBox(width: 6),
-                                            Container(
-                                              width: 6,
-                                              height: 6,
-                                              decoration: BoxDecoration(
-                                                color: accentColor,
-                                                shape: BoxShape.circle,
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        _currentShift!.displayName,
-                                        style: GoogleFonts.inter(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w500,
-                                          color: const Color(0xff1E293B),
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        '${DateFormat('h:mm a').format(_currentShift!.shiftStart)} - ${DateFormat('h:mm a').format(_currentShift!.shiftEnd)}',
-                                        style: GoogleFonts.inter(
-                                          fontSize: 11,
-                                          color: const Color(0xff64748B),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-
-                // Show programmed start countdown
-                if (_isProgrammedToStart && _currentShift != null)
-                  Container(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: _isMobile ? 12 : 16,
-                      vertical: _isMobile ? 8 : 12,
-                    ),
-                    child: Card(
-                      color: const Color(0xffF0F9FF), // Light blue
-                      elevation: 2,
-                      child: Padding(
-                        padding: EdgeInsets.all(_isMobile ? 16 : 20),
-                        child: Column(
-                          children: [
-                            if (_timeUntilAutoStart.contains('Failed') ||
-                                _timeUntilAutoStart.contains('Error'))
-                              const Icon(Icons.error_outline,
-                                  size: 48, color: Colors.red)
-                            else
-                              const CircularProgressIndicator(),
-                            SizedBox(height: 16),
-                            Text(
-                              _timeUntilAutoStart.contains('Failed') ||
-                                      _timeUntilAutoStart.contains('Error')
-                                  ? 'Auto-Start Failed'
-                                  : 'Auto-Starting Class',
-                              style: GoogleFonts.inter(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                color: _timeUntilAutoStart.contains('Failed') ||
-                                        _timeUntilAutoStart.contains('Error')
-                                    ? Colors.red
-                                    : const Color(0xff0369A1),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              _timeUntilAutoStart,
-                              textAlign: TextAlign.center,
-                              style: GoogleFonts.inter(
-                                fontSize: 24,
-                                fontWeight: FontWeight.bold,
-                                color: _timeUntilAutoStart.contains('Failed') ||
-                                        _timeUntilAutoStart.contains('Error')
-                                    ? Colors.red[700]
-                                    : const Color(0xff0EA5E9),
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                OutlinedButton(
-                                  onPressed: _cancelProgrammedStart,
-                                  child: Text(AppLocalizations.of(context)!
-                                      .commonCancel),
-                                ),
-                                if (_timeUntilAutoStart.contains('Failed') ||
-                                    _timeUntilAutoStart.contains('Error')) ...[
-                                  const SizedBox(width: 16),
-                                  ElevatedButton(
-                                    onPressed: () {
-                                      setState(() {
-                                        _timeUntilAutoStart = "Retrying...";
-                                      });
-                                      _startTeachingSession(isAutoStart: true);
-                                    },
-                                    style: ElevatedButton.styleFrom(
-                                        backgroundColor:
-                                            const Color(0xff10B981)),
-                                    child: Text(
-                                        AppLocalizations.of(context)!.retryNow,
-                                        style: TextStyle(color: Colors.white)),
-                                  ),
-                                ]
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-
-                // Show timer card when clocked in
-                if (_isClockingIn && _currentShift != null)
-                  Container(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: _isMobile ? 12 : 16,
-                      vertical: _isMobile ? 8 : 12,
-                    ),
-                    child: Card(
-                      color: const Color(0xffEFF6FF),
-                      elevation: 2,
-                      child: Padding(
-                        padding: EdgeInsets.all(_isMobile ? 16 : 20),
-                        child: Column(
-                          children: [
-                            Text(
-                              _currentShift!.category == ShiftCategory.teaching
-                                  ? AppLocalizations.of(context)!
-                                      .timeClockTeachingSessionTitle(
-                                          ShiftTimesheetService
-                                              .workLabelForShift(
-                                                  _currentShift!))
-                                  : AppLocalizations.of(context)!
-                                      .timeClockLeadershipSessionTitle(
-                                          ShiftTimesheetService
-                                              .workLabelForShift(
-                                                  _currentShift!)),
-                              style: GoogleFonts.inter(
-                                fontSize: _isMobile ? 14 : 16,
-                                fontWeight: FontWeight.w600,
-                                color: const Color(0xff0386FF),
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              _totalHoursWorked,
-                              style: GoogleFonts.inter(
-                                fontSize: _isMobile ? 32 : 40,
-                                fontWeight: FontWeight.bold,
-                                color: const Color(0xff111827),
-                                letterSpacing: 1,
-                              ),
-                            ),
-                            if (_timeUntilAutoLogout.isNotEmpty) ...[
-                              const SizedBox(height: 12),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.orange.withOpacity(0.15),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: Colors.orange.withOpacity(0.3),
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.timer,
-                                      size: 18,
-                                      color: Colors.orange.shade700,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      _formatAutoLogoutCountdownText(context),
-                                      style: GoogleFonts.inter(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.orange.shade700,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          // Timesheet section - use mobile or desktop version based on platform
-          // Takes all remaining space
-          Expanded(
-            child: Container(
-              padding: EdgeInsets.only(
-                top: 16,
-                bottom: showActionButton
-                    ? 80
-                    : 16, // Add bottom padding when FAB is visible
-              ),
-              child: Builder(
-                builder: (context) {
-                  if (_isMobile) {
-                    return const MobileTimesheetView(); // Mobile-friendly card layout
-                  } else {
-                    return TimesheetTable(
-                      // Desktop/web table layout
-                      clockInEntries: _timesheetEntries,
-                      key: _timesheetTableKey,
-                    );
-                  }
-                },
-              ),
-            ),
-          ),
-            ],
+          child: ClockSectionsPanel(
+            shifts: _clockShifts,
+            entries: _entries,
+            runningShift: running,
+            programmedShift: programmed,
+            clockLoaded: _clockLoaded,
+            entriesLoaded: _entriesLoaded,
+            busy: _isCheckingShift || _isGettingLocation,
+            shiftBuilder: _buildShiftStatus,
+            listBuilder: _buildTimesheetList,
+            onClockIn: _handleClockIn,
+            onClockOut: (_) => _handleClockOut(),
           ),
         ),
       ),
-      // Floating Action Button - always visible when clock in/out is available
-      floatingActionButton: showActionButton
-          ? _buildFloatingClockButton(
-              isClockIn: showClockInButton,
-              isClockOut: showClockOutButton,
-              isProgram: showProgramButton,
-            )
-          : null,
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
     );
   }
 
-  /// Builds the floating action button for clock-in/clock-out/program
+  /// The timesheet list of one section - mobile or desktop version based on
+  /// platform. The list also hands every loaded row to the hours summaries.
   ///
-  /// The button appearance adapts based on state:
-  /// - Program: Blue button with "Program Clock In" text and schedule icon
-  /// - Clock In: Green button with "Clock In Now" text and touch icon
-  /// - Clock Out: Red button with "Clock Out" text and logout icon
-  /// - Processing: Shows spinner with "Processing..." text
-  ///
-  /// Parameters:
-  /// - isClockIn: True if button should be styled for immediate clock-in
-  /// - isClockOut: True if button should be styled for clock-out
-  /// - isProgram: True if button should be styled for programming future clock-in
-  Widget _buildFloatingClockButton({
-    required bool isClockIn,
-    required bool isClockOut,
-    required bool isProgram,
-  }) {
-    // Determine button color and text based on state
-    Color buttonColor;
-    IconData buttonIcon;
-    String buttonText;
-
-    if (isProgram) {
-      buttonColor = const Color(0xff3B82F6); // Blue for program
-      buttonIcon = Icons.schedule;
-      buttonText = 'Program Clock In';
-    } else if (isClockIn) {
-      buttonColor = const Color(0xff10B981); // Green for clock in
-      buttonIcon = Icons.touch_app;
-      buttonText = 'Clock In Now';
-    } else {
-      buttonColor = const Color(0xffEF4444); // Red for clock out
-      buttonIcon = Icons.logout_rounded;
-      buttonText = 'Clock Out';
+  /// The same widget is handed back until the section or the layout changes,
+  /// so the list is not rebuilt by the once-a-second refresh of this screen.
+  Widget _buildTimesheetList(BuildContext context, ClockSection section) {
+    final mobile = _isMobile;
+    final cached = _timesheetList;
+    if (cached != null &&
+        _timesheetListSection == section &&
+        _timesheetListIsMobile == mobile) {
+      return cached;
     }
 
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20),
-      height: 56,
-      width: double.infinity,
-      child: ElevatedButton(
-        onPressed: _isCheckingShift ? null : _handleClockInOut,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: buttonColor,
-          foregroundColor: Colors.white,
-          elevation: 4,
-          shadowColor: buttonColor.withOpacity(0.3),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 24),
+    _timesheetListSection = section;
+    _timesheetListIsMobile = mobile;
+    return _timesheetList = mobile
+        // Mobile-friendly card layout
+        ? MobileTimesheetView(
+            section: section,
+            onEntriesLoaded: _onTimesheetsLoaded,
+            refresh: _timesheetReload,
+          )
+        // Desktop/web table layout
+        : TimesheetTable(
+            clockInEntries: _timesheetEntries,
+            key: _timesheetTableKey,
+            section: section,
+            onEntriesLoaded: _onTimesheetsLoaded,
+          );
+  }
+
+  /// The class or duty with this id: the engaged one, else as last read
+  TeachingShift? _shiftById(String id) {
+    final engaged = _currentShift;
+    if (engaged != null &&
+        engaged.id == id &&
+        (_isClockingIn || _isProgrammedToStart)) {
+      return engaged;
+    }
+    for (final shift in _shifts) {
+      if (shift.id == id) return shift;
+    }
+    return engaged?.id == id ? engaged : null;
+  }
+
+  /// What a section's clock-in card shows for its class or duty: the status
+  /// card, then the programmed-start countdown or the running timer.
+  Widget _buildShiftStatus(BuildContext context, ClockShift offered) {
+    final shift = _shiftById(offered.id);
+    if (shift == null) return const SizedBox.shrink();
+
+    final isRunning = _isClockingIn && _currentShift?.id == shift.id;
+    final isProgrammed =
+        !_isClockingIn && _isProgrammedToStart && _currentShift?.id == shift.id;
+
+    final cards = <Widget>[
+      // Show shift card when the shift is not expired
+      if (!shift.hasExpired)
+        _buildShiftCard(shift, isRunning: isRunning, isProgrammed: isProgrammed),
+      // Show programmed start countdown
+      if (isProgrammed) _buildProgrammedStartCard(),
+      // Show timer card when clocked in
+      if (isRunning) _buildTimerCard(shift),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < cards.length; i++) ...[
+          if (i > 0) const SizedBox(height: 8),
+          cards[i],
+        ],
+      ],
+    );
+  }
+
+  Widget _buildShiftCard(
+    TeachingShift shift, {
+    required bool isRunning,
+    required bool isProgrammed,
+  }) {
+    final nowUtc = DateTime.now().toUtc();
+
+    // Determine shift status for card styling
+    final cardShiftHasStarted = !nowUtc.isBefore(shift.shiftStart.toUtc());
+    final cardShiftIsActive = cardShiftHasStarted && !shift.hasExpired;
+    // In program window: 1 min before shift start until shift start
+    final isInProgramWindow =
+        nowUtc.isBefore(shift.shiftStart.toUtc()) && shift.canClockIn;
+    final isReadyToProgram = isInProgramWindow && !isProgrammed;
+
+    // Determine colors based on state
+    Color cardColor;
+    Color accentColor;
+    String statusText;
+
+    if (isProgrammed) {
+      cardColor = const Color(0xffEFF6FF); // Light blue
+      accentColor = const Color(0xff3B82F6); // Blue
+      statusText = 'Programmed';
+    } else if (isRunning) {
+      cardColor = const Color(0xffF0FDF4); // Light green
+      accentColor = const Color(0xff10B981); // Green
+      statusText = 'In Progress';
+    } else if (cardShiftIsActive) {
+      cardColor = const Color(0xffF0FDF4); // Light green
+      accentColor = const Color(0xff10B981); // Green
+      statusText = 'Active Shift';
+    } else if (isReadyToProgram) {
+      cardColor = const Color(0xffEFF6FF); // Light blue
+      accentColor = const Color(0xff3B82F6); // Blue
+      statusText = 'Ready to Program';
+    } else {
+      cardColor = const Color(0xffFEF3C7); // Light yellow
+      accentColor = Colors.orange;
+      statusText = shift.hasExpired ? 'Shift Ended' : 'Upcoming Shift';
+    }
+
+    return Card(
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      color: cardColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: accentColor.withValues(alpha: 0.2),
+          width: 1,
         ),
-        child: _isCheckingShift
-            ? Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+      ),
+      child: Padding(
+        padding: EdgeInsets.all(_isMobile ? 12 : 16),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: accentColor.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                isProgrammed ? Icons.schedule : Icons.school,
+                color: accentColor,
+                size: _isMobile ? 24 : 28,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.5,
-                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                    ),
+                  Row(
+                    children: [
+                      Text(
+                        statusText,
+                        style: GoogleFonts.inter(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: accentColor,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      if (cardShiftIsActive || isProgrammed || isRunning) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: accentColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(height: 4),
                   Text(
-                    AppLocalizations.of(context)!.processing,
+                    shift.displayName,
                     style: GoogleFonts.inter(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: const Color(0xff1E293B),
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                ],
-              )
-            : Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.2),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Icon(buttonIcon, size: 22),
-                  ),
-                  const SizedBox(width: 12),
+                  const SizedBox(height: 2),
                   Text(
-                    buttonText,
+                    '${DateFormat('h:mm a').format(shift.shiftStart)} - ${DateFormat('h:mm a').format(shift.shiftEnd)}',
                     style: GoogleFonts.inter(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.3,
+                      fontSize: 11,
+                      color: const Color(0xff64748B),
                     ),
                   ),
                 ],
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProgrammedStartCard() {
+    final failed = _timeUntilAutoStart.contains('Failed') ||
+        _timeUntilAutoStart.contains('Error');
+
+    return Card(
+      color: const Color(0xffF0F9FF), // Light blue
+      elevation: 2,
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: EdgeInsets.all(_isMobile ? 12 : 16),
+        child: Column(
+          children: [
+            if (failed)
+              const Icon(Icons.error_outline, size: 40, color: Colors.red)
+            else
+              const CircularProgressIndicator(),
+            const SizedBox(height: 12),
+            Text(
+              failed ? 'Auto-Start Failed' : 'Auto-Starting Class',
+              style: GoogleFonts.inter(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: failed ? Colors.red : const Color(0xff0369A1),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _timeUntilAutoStart,
+              textAlign: TextAlign.center,
+              style: GoogleFonts.inter(
+                fontSize: 24,
+                fontWeight: FontWeight.bold,
+                color: failed ? Colors.red[700] : const Color(0xff0EA5E9),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                OutlinedButton(
+                  onPressed: _cancelProgrammedStart,
+                  child: Text(AppLocalizations.of(context)!.commonCancel),
+                ),
+                if (failed) ...[
+                  const SizedBox(width: 16),
+                  ElevatedButton(
+                    onPressed: () {
+                      setState(() {
+                        _timeUntilAutoStart = "Retrying...";
+                      });
+                      _startTeachingSession(isAutoStart: true);
+                    },
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xff10B981)),
+                    child: Text(AppLocalizations.of(context)!.retryNow,
+                        style: const TextStyle(color: Colors.white)),
+                  ),
+                ]
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTimerCard(TeachingShift shift) {
+    final workLabel = ShiftTimesheetService.workLabelForShift(shift);
+
+    return Card(
+      color: const Color(0xffEFF6FF),
+      elevation: 2,
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: EdgeInsets.all(_isMobile ? 12 : 16),
+        child: Column(
+          children: [
+            Text(
+              shift.category == ShiftCategory.teaching
+                  ? AppLocalizations.of(context)!
+                      .timeClockTeachingSessionTitle(workLabel)
+                  : AppLocalizations.of(context)!
+                      .timeClockLeadershipSessionTitle(workLabel),
+              style: GoogleFonts.inter(
+                fontSize: _isMobile ? 14 : 16,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xff0386FF),
+              ),
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _totalHoursWorked,
+              style: GoogleFonts.inter(
+                fontSize: _isMobile ? 30 : 36,
+                fontWeight: FontWeight.bold,
+                color: const Color(0xff111827),
+                letterSpacing: 1,
+              ),
+            ),
+            if (_timeUntilAutoLogout.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.orange.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Colors.orange.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.timer,
+                      size: 18,
+                      color: Colors.orange.shade700,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _formatAutoLogoutCountdownText(context),
+                      style: GoogleFonts.inter(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.orange.shade700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

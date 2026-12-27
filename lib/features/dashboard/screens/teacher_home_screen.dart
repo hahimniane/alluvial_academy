@@ -47,6 +47,7 @@ import '../../shift_management/services/location_service.dart';
 import '../../forms/services/form_template_service.dart';
 import '../../forms/models/form_template.dart';
 import '../../forms/widgets/form_details_modal.dart';
+import '../widgets/leadership_hours_card.dart';
 import '../widgets/pending_form_button.dart';
 import '../widgets/date_strip_calendar.dart';
 import '../widgets/timeline_shift_card.dart';
@@ -94,6 +95,18 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
   int _pendingApprovals = 0;
   int _approvedThisWeek = 0;
   double _defaultHourlyRate = 15.0; // Default hourly rate if not specified
+
+  // Leadership, kept apart: every figure above counts teaching only.
+  double _leadershipEarningsWeek = 0;
+  double _leadershipEarningsMonth = 0;
+  bool _leadershipPayPending = false;
+
+  /// Every clock-in of the person, from the live timesheet listener.
+  List<ClockEntry> _clockEntries = const [];
+
+  /// The classes and duties with a clock-in still open, from that same
+  /// listener. Null until it has answered once.
+  Set<String>? _openClockInShiftIds;
 
   // Pending forms count and details
   int _pendingFormsCount = 0;
@@ -219,6 +232,14 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
         .snapshots()
         .listen((snapshot) {
       if (!mounted) return;
+
+      // The leadership hours are added up from these same clock-ins, so
+      // they cost no extra read.
+      setState(() {
+        final documents = [for (final doc in snapshot.docs) doc.data()];
+        _clockEntries = documents.map(clockEntryFromTimesheet).toList();
+        _openClockInShiftIds = shiftIdsWithOpenClockIn(documents);
+      });
 
       // Reload stats when timesheets change
       // Coalesce with shift/assignments/form_responses reloads to avoid overlapping runs.
@@ -453,13 +474,32 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
     });
   }
 
+  /// Leadership gets its block once the person has a leadership duty among
+  /// the classes loaded here, a leadership clock-in this month, or
+  /// leadership earnings to show. The clock-in cards name their kind for
+  /// that same person; someone who only teaches has nothing to tell apart.
+  bool get _showsLeadershipHours {
+    if (_leadershipEarningsWeek > 0 || _leadershipEarningsMonth > 0) {
+      return true;
+    }
+    if (_allShifts.any((shift) =>
+        ShiftTimesheetService.sectionOfShift(shift) ==
+        ClockSection.leadership)) {
+      return true;
+    }
+    return clockedInThisMonth(
+      _clockEntries,
+      ClockSection.leadership,
+      DateTime.now(),
+    );
+  }
+
   Future<void> _loadStatsBody(String teacherId) async {
     try {
       final now = DateTime.now();
-      final startOfWeek = now.subtract(Duration(days: now.weekday - 1));
-      final startOfWeekDate = DateTime(
-          startOfWeek.year, startOfWeek.month, startOfWeek.day, 0, 0, 0);
-      final endOfWeekDate = startOfWeekDate.add(const Duration(days: 7));
+      // Monday 00:00, the same week the time clock uses.
+      final startOfWeekDate = clockWeekStart(now);
+      final endOfWeekDate = clockWeekEnd(now);
 
       // Start of month
       final startOfMonth = DateTime(now.year, now.month, 1, 0, 0, 0);
@@ -472,24 +512,39 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
       debugPrint(
           '📊 Loading stats for teacher: $teacherId via TeacherMetricsService');
 
-      // Aggregate metrics for different periods using the canonical service
-      final weekMetrics = await TeacherMetricsService.aggregate(
+      // Aggregate metrics for different periods using the canonical service,
+      // teaching classes apart from leadership duties (same reads as before).
+      final weekBySection = await TeacherMetricsService.aggregateByGroup(
         teacherId: teacherId,
         start: startOfWeekDate,
         end: endOfWeekDate,
+        groupOf: ShiftTimesheetService.sectionOfShiftFields,
       );
 
-      final monthMetrics = await TeacherMetricsService.aggregate(
+      final monthBySection = await TeacherMetricsService.aggregateByGroup(
         teacherId: teacherId,
         start: startOfMonth,
         end: endOfMonth,
+        groupOf: ShiftTimesheetService.sectionOfShiftFields,
       );
 
-      final todayMetrics = await TeacherMetricsService.aggregate(
+      final todayBySection = await TeacherMetricsService.aggregateByGroup(
         teacherId: teacherId,
         start: startOfToday,
         end: endOfToday,
+        groupOf: ShiftTimesheetService.sectionOfShiftFields,
       );
+
+      // The figures on this screen count teaching only.
+      final weekMetrics = weekBySection[ClockSection.teaching] ??
+          TeacherBasicMetrics.empty();
+      final monthMetrics = monthBySection[ClockSection.teaching] ??
+          TeacherBasicMetrics.empty();
+      final todayMetrics = todayBySection[ClockSection.teaching] ??
+          TeacherBasicMetrics.empty();
+      // Leadership has its own block.
+      final leadershipWeek = weekBySection[ClockSection.leadership];
+      final leadershipMonth = monthBySection[ClockSection.leadership];
 
       int assignmentsMtd = 0;
       try {
@@ -534,6 +589,9 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
             _absencesMonth = monthMetrics.missedClasses;
             _lateClockInsMonth = monthMetrics.lateClockIns;
             _assignmentsMonthCount = assignmentsMtd;
+            _leadershipEarningsWeek = leadershipWeek?.payProjected ?? 0;
+            _leadershipEarningsMonth = leadershipMonth?.payProjected ?? 0;
+            _leadershipPayPending = (leadershipMonth?.payPending ?? 0) > 0;
           });
         } catch (e) {
           debugPrint('Error applying stats state: $e');
@@ -630,6 +688,13 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: _buildCompactEarningsCard(),
             ),
+            if (_showsLeadershipHours) ...[
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: _buildLeadershipHoursCard(),
+              ),
+            ],
             const SizedBox(height: 16),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 20),
@@ -1013,6 +1078,31 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
             ),
         ],
       ),
+    );
+  }
+
+  /// Leadership hours and earnings, apart from the teaching figures above.
+  Widget _buildLeadershipHoursCard() {
+    final hours = sumClockSectionHours(
+      _clockEntries,
+      ClockSection.leadership,
+      DateTime.now(),
+    );
+    return LeadershipHoursCard(
+      weekHours: formatClockHours(hours.week),
+      monthHours: formatClockHours(hours.month),
+      weekEarnings: _leadershipEarningsWeek,
+      monthEarnings: _leadershipEarningsMonth,
+      payPending: _leadershipPayPending,
+    );
+  }
+
+  /// Says on a clock-in card which kind of work it clocks.
+  Widget _buildClockSectionChip(TeachingShift shift, {bool onColor = false}) {
+    return ClockSectionChip(
+      leadership: ShiftTimesheetService.sectionOfShift(shift) ==
+          ClockSection.leadership,
+      onColor: onColor,
     );
   }
 
@@ -1651,12 +1741,21 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
             overflow: TextOverflow.ellipsis,
           ),
           const SizedBox(height: 8),
-          Text(
-            '${DateFormat('h:mm a').format(shift.shiftStart)} - ${DateFormat('h:mm a').format(shift.shiftEnd)}',
-            style: GoogleFonts.inter(
-              fontSize: 14,
-              color: Colors.white.withOpacity(0.8),
-            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                '${DateFormat('h:mm a').format(shift.shiftStart)} - ${DateFormat('h:mm a').format(shift.shiftEnd)}',
+                style: GoogleFonts.inter(
+                  fontSize: 14,
+                  color: Colors.white.withOpacity(0.8),
+                ),
+              ),
+              if (_showsLeadershipHours)
+                _buildClockSectionChip(shift, onColor: true),
+            ],
           ),
           if (isClockedIn) ...[
             const SizedBox(height: 12),
@@ -2153,18 +2252,28 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                         ],
                       ),
                       const SizedBox(height: 4),
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          const Icon(Icons.access_time,
-                              size: 14, color: Color(0xFF94A3B8)),
-                          const SizedBox(width: 4),
-                          Text(
-                            '${DateFormat('h:mm a').format(shift.shiftStart)} - ${DateFormat('h:mm a').format(shift.shiftEnd)}',
-                            style: GoogleFonts.inter(
-                              fontSize: 13,
-                              color: const Color(0xFF64748B),
-                            ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.access_time,
+                                  size: 14, color: Color(0xFF94A3B8)),
+                              const SizedBox(width: 4),
+                              Text(
+                                '${DateFormat('h:mm a').format(shift.shiftStart)} - ${DateFormat('h:mm a').format(shift.shiftEnd)}',
+                                style: GoogleFonts.inter(
+                                  fontSize: 13,
+                                  color: const Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
                           ),
+                          if (_showsLeadershipHours)
+                            _buildClockSectionChip(shift),
                         ],
                       ),
                     ],
@@ -2276,6 +2385,13 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
       );
     }
 
+    // One session runs at a time: a session of the other kind has to be
+    // clocked out before this one can start.
+    final blocking = _sessionOfOtherSection(shift);
+    if (blocking != null && (shiftHasStarted || isInProgramWindow)) {
+      return _buildClockOutFirst(blocking, program: !shiftHasStarted);
+    }
+
     // If shift has started but not ended - show Clock In button
     if (shiftHasStarted && !shiftHasEnded) {
       return SizedBox(
@@ -2363,6 +2479,56 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
 
   bool _isCurrentActiveShift(TeachingShift shift) {
     return _clockedInShift?.id == shift.id || shift.isClockedIn;
+  }
+
+  /// The session running in the other section (Teaching or Leadership) than
+  /// [shift], if any. It has to be clocked out before [shift] can start.
+  ///
+  /// [_clockedInShift] comes from the class document, which can be left
+  /// marked as running. So a class or duty whose end time has passed never
+  /// holds the other section up, and neither does one with no clock-in still
+  /// open among the person's timesheets.
+  TeachingShift? _sessionOfOtherSection(TeachingShift shift) {
+    final running = _clockedInShift;
+    if (running == null || running.id == shift.id) return null;
+    final blocks = clockSessionBlocks(
+      running: ShiftTimesheetService.clockShiftOf(running),
+      section: ShiftTimesheetService.sectionOfShift(shift),
+      now: DateTime.now(),
+      stillOpen: _openClockInShiftIds?.contains(running.id),
+    );
+    return blocks ? running : null;
+  }
+
+  /// The clock-in button, switched off while [running] is still open.
+  Widget _buildClockOutFirst(TeachingShift running, {required bool program}) {
+    final l10n = AppLocalizations.of(context)!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ElevatedButton.icon(
+          onPressed: null,
+          icon: Icon(program ? Icons.schedule : Icons.login, size: 18),
+          label: Text(program ? l10n.clockInProgram : l10n.clockInNow,
+              style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
+          style: ElevatedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            elevation: 0,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          l10n.clockSectionClockOutFirst(running.displayName),
+          textAlign: TextAlign.center,
+          style: GoogleFonts.inter(
+            fontSize: 12,
+            color: const Color(0xFF64748B),
+          ),
+        ),
+      ],
+    );
   }
 
   /// Handle clock-out button press
@@ -2644,6 +2810,27 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
   /// Perform the actual clock-in
   Future<void> _performClockIn(TeachingShift shift,
       {bool isAutoStart = false}) async {
+    // One session runs at a time. This also stops a programmed start that
+    // comes due while a session of the other kind is still open.
+    final blocking = _sessionOfOtherSection(shift);
+    if (blocking != null) {
+      if (!mounted) return;
+      if (_programmedShiftId == shift.id) {
+        setState(() {
+          _programmedShiftId = null;
+          _timeUntilAutoStart = "";
+        });
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!
+              .clockSectionClockOutFirst(blocking.displayName)),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) {
@@ -2719,6 +2906,8 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
 
             // Update active shift
             _clockedInShift = updatedShift;
+            final open = _openClockInShiftIds;
+            if (open != null) _openClockInShiftIds = {...open, shift.id};
 
             // Remove from upcoming shifts (since it's now active)
             _upcomingShifts.removeWhere((s) => s.id == shift.id);
