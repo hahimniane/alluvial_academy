@@ -15,6 +15,7 @@ const enrollmentHandlers = require('./handlers/enrollments');
 const enrollmentRepublishHandlers = require('./handlers/enrollment_republish');
 const financeStaffHandlers = require('./handlers/finance_staff');
 const rescheduleRequestHandlers = require('./handlers/reschedule_requests');
+const pauseRequestHandlers = require('./handlers/pause_requests');
 const shiftRateGuard = require('./handlers/shift_rate_guard');
 const moveClassHandlers = require('./handlers/move_classes');
 const leaderPayHandlers = require('./handlers/leader_pay');
@@ -370,6 +371,15 @@ exports.moveClassTimes = onCall(
 exports.reviewRescheduleRequest = onCall(
   { cors: true, invoker: 'public' },
   (request) => rescheduleRequestHandlers.reviewRescheduleRequest(request)
+);
+// A teacher asks to pause upcoming classes; an admin approves, declines or lifts.
+exports.requestClassPause = onCall(
+  { cors: true, invoker: 'public' },
+  (request) => pauseRequestHandlers.requestClassPause(request)
+);
+exports.reviewClassPauseRequest = onCall(
+  { cors: true, invoker: 'public' },
+  (request) => pauseRequestHandlers.reviewClassPauseRequest(request)
 );
 // Use v1 callables. When context.auth is null (e.g. App Check placeholder), we use idToken from the request body.
 exports.acceptJob = functions.https.onCall(async (data, context) => {
