@@ -477,7 +477,8 @@ void main() {
   });
 
   group('clockShiftToClockInto', () {
-    test('offers the earliest start among the open ones of the section', () {
+    test('offers the one that started last among the open ones of the section',
+        () {
       final shifts = [
         _shift('later', ClockSection.teaching, DateTime(2026, 10, 14, 9, 45)),
         _shift('earlier', ClockSection.teaching, DateTime(2026, 10, 14, 9, 15)),
@@ -487,7 +488,7 @@ void main() {
 
       expect(
         clockShiftToClockInto(shifts, ClockSection.teaching, _now)?.id,
-        'earlier',
+        'later',
       );
       expect(
         clockShiftToClockInto(shifts, ClockSection.leadership, _now)?.id,
@@ -508,6 +509,51 @@ void main() {
       expect(
         clockShiftToClockInto([first, second], ClockSection.teaching, _now)?.id,
         'a',
+      );
+    });
+
+    test('back-to-back classes: the last minute belongs to the next class', () {
+      final ending =
+          _shift('ending', ClockSection.teaching, DateTime(2026, 10, 14, 9));
+      final starting =
+          _shift('starting', ClockSection.teaching, DateTime(2026, 10, 14, 10));
+      final pressed = DateTime(2026, 10, 14, 9, 59, 20);
+
+      expect(
+        clockShiftToClockInto(
+                [ending, starting], ClockSection.teaching, pressed)
+            ?.id,
+        'starting',
+      );
+      expect(
+        clockShiftToClockInto([ending, starting], ClockSection.teaching,
+                DateTime(2026, 10, 14, 9, 58, 59))
+            ?.id,
+        'ending',
+      );
+    });
+
+    test('a cancelled class is passed over', () {
+      final start = DateTime(2026, 10, 14, 9, 30);
+      final cancelled = ClockShift(
+        id: 'cancelled',
+        name: 'cancelled',
+        start: start,
+        end: start.add(const Duration(minutes: 60)),
+        section: ClockSection.teaching,
+        cancelled: true,
+      );
+      final kept =
+          _shift('kept', ClockSection.teaching, DateTime(2026, 10, 14, 9, 15));
+
+      expect(
+        clockShiftToClockInto([cancelled, kept], ClockSection.teaching, _now)
+            ?.id,
+        'kept',
+      );
+      expect(
+        clockShiftToClockInto([cancelled], ClockSection.teaching, _now),
+        isNull,
       );
     });
 

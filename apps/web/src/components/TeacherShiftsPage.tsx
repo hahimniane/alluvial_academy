@@ -30,6 +30,9 @@ import { fetchTeacherShiftDocs } from "@/lib/teacherShiftQueries";
 import { getCurrentUserRecord, isCurrentUserTeacher } from "@/lib/userRoles";
 import { TeacherAccessPrompt, TeacherShell, openTeacherMobileMenu } from "@/components/TeacherDashboardHome";
 import { tr, dateLocale} from "@/lib/i18n";
+import { openClockIn } from "@/lib/clockSections";
+import { useNow } from "@/lib/useNow";
+import { syncServerClock, trueNow } from "@/lib/serverClock";
 import { TeacherMakeupRequestDialog } from "@/components/TeacherMakeupRequestDialog";
 import { canRequestMakeup, isShiftAfterStrictPolicy, latestRequestByShift, type MakeupRequest, type MakeupSourceShift } from "@/lib/makeupRequests";
 import { loadTeacherMakeupRequests } from "@/lib/makeupRequestsClient";
@@ -130,6 +133,7 @@ export function TeacherShiftsPage() {
     if (!currentUser || clockBusyShiftId) return;
     setClockBusyShiftId(shift.id);
     try {
+      await syncServerClock();
       const action = clockAction(shift);
       if (action.kind === "disabled") {
         showNotice(action.disabledMessage);
@@ -240,7 +244,10 @@ export function TeacherShiftsPage() {
     [anchorDate, shifts],
   );
   const monthDays = useMemo(() => buildMonthDays(anchorDate), [anchorDate]);
-  const activeSessionShift = useMemo(() => findActiveSessionShift(shifts), [shifts]);
+  // Re-read as the time passes, so a clock-in opens on the page when it opens
+  // for real and the buttons on each class follow.
+  const now = useNow();
+  const activeSessionShift = useMemo(() => findActiveSessionShift(shifts, now), [shifts, now]);
 
   if (access !== "allowed") return <TeacherAccessPrompt access={access} />;
 
@@ -1404,7 +1411,8 @@ async function clockInToShift(user: User, shift: TeacherShift, location: Browser
   if (openEntry) {
     throw new Error(tr("You are already clocked in to this shift"));
   }
-  const now = new Date();
+  // The real time, not the computer's.
+  const now = trueNow();
   const payRateSource = shift.hourlyRate > 0 ? "teaching_shift_rate" : "timesheet_fallback_rate";
   const timesheetRef = doc(collection(db, "timesheet_entries"));
   const shiftRef = doc(db, "teaching_shifts", shift.id);
@@ -1473,7 +1481,7 @@ async function clockOutOfShift(user: User, shift: TeacherShift, location: Browse
   if (!openEntry) {
     throw new Error(tr("No active clock-in found for this shift."));
   }
-  const now = new Date();
+  const now = trueNow();
   const clockIn = dateValue(openEntry.data.clock_in_timestamp) ?? shift.clockInTime ?? shift.start ?? now;
   const effectiveStart = shift.start && clockIn < shift.start ? shift.start : clockIn;
   const effectiveEnd = shift.end && now > shift.end ? shift.end : now;
@@ -1654,7 +1662,7 @@ type ClockAction =
   | { kind: "disabled"; label: string; disabledMessage: string };
 
 function clockAction(shift: TeacherShift): ClockAction {
-  const now = new Date();
+  const now = trueNow();
   if (isClockedIn(shift)) return { kind: "clockOut", label: "Clock Out" };
   if (canClockInNow(shift)) return { kind: "clockIn", label: "Clock In Now" };
   if (shift.start && shift.start > now) return { kind: "disabled", label: "Clock In (Not Yet)", disabledMessage: "Too early to clock in. Please wait until the shift starts." };
@@ -1663,7 +1671,9 @@ function clockAction(shift: TeacherShift): ClockAction {
 
 function canClockInNow(shift: TeacherShift) {
   if (!shift.start || !shift.end || isClockedIn(shift)) return false;
-  const now = new Date();
+  // A cancelled class is not taught, so it is never clocked into.
+  if (shift.status.trim().toLowerCase() === "cancelled") return false;
+  const now = trueNow();
   const clockInWindowStart = new Date(shift.start.getTime() - 60_000);
   return now >= clockInWindowStart && now <= shift.end;
 }
@@ -1672,13 +1682,11 @@ function isClockedIn(shift: TeacherShift) {
   return Boolean(shift.clockInTime && !shift.clockOutTime && shift.status === "active");
 }
 
-function findActiveSessionShift(shifts: TeacherShift[]) {
-  const clockedIn = shifts.find((shift) => isClockedIn(shift));
-  if (clockedIn) return clockedIn;
-  const now = new Date();
-  return shifts
-    .filter((shift) => shift.start && shift.end && now >= new Date(shift.start.getTime() - 60_000) && now <= shift.end)
-    .sort((a, b) => (a.start?.getTime() ?? 0) - (b.start?.getTime() ?? 0))[0] ?? null;
+function findActiveSessionShift(shifts: TeacherShift[], now: Date) {
+  // A session on a class that is over has been closed for the teacher; a page
+  // that still shows it open must not hide the class that is starting.
+  const clockedIn = shifts.find((shift) => isClockedIn(shift) && (!shift.end || now <= shift.end));
+  return clockedIn ?? openClockIn(shifts, now);
 }
 
 function shiftVisualConfig(shift: TeacherShift) {

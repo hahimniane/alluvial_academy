@@ -279,6 +279,31 @@ const _shouldSkipRegenerationForExistingShift = (existingData, {now = Date.now()
   return null;
 };
 
+/**
+ * Why the generator must not create a class on this time slot, or null when
+ * it may go on to the conflict check.
+ *
+ * `already_started`: a template describes classes still to come. The nightly
+ * run starts its walk at "today" in the admin's timezone, so most of today is
+ * already behind it. A slot left empty earlier in the day (the class was
+ * deleted, or the class that occupied the slot was moved away) used to be
+ * filled in after the fact; the class then had no clock-in, because it did not
+ * exist while it was supposed to be taught, and the teacher was marked as
+ * having missed it.
+ *
+ * `first_class_holds_slot`: the first class of a series is its own document
+ * (`base_shift_id`), not a generated one, and only the conflict check kept the
+ * generator off its slot. Once an admin moved that class to another time the
+ * slot looked free and a copy of the class appeared on the old time.
+ */
+const _slotSkipReason = ({shiftStartMs, nowMs, baseShiftStartMs = null, baseShiftExists = false}) => {
+  if (!(shiftStartMs > nowMs)) return 'already_started';
+  if (baseShiftExists && baseShiftStartMs !== null && shiftStartMs === baseShiftStartMs) {
+    return 'first_class_holds_slot';
+  }
+  return null;
+};
+
 const _buildGeneratedShiftId = ({templateId, shiftStartUtc}) => {
   const seconds = Math.floor(shiftStartUtc.toSeconds());
   // Avoid double tpl_ prefix if the templateId already has it
@@ -468,6 +493,15 @@ const _generateShiftsForTemplate = async ({templateId, template: rawTemplate}) =
   let skippedNoMatch = 0;
   let skippedPaused = 0;
   let skippedUnchanged = 0;
+  let skippedAlreadyStarted = 0;
+  let skippedFirstClassHoldsSlot = 0;
+
+  const nowMs = Date.now();
+  const baseShiftId = (template.base_shift_id || '').toString().trim();
+  const baseShiftStartMs = baseShiftStart ? baseShiftStart.getTime() : null;
+  // Read at most once, and only when a slot actually lands on the first
+  // class's original time.
+  let baseShiftExists = null;
 
   let batch = db.batch();
   let pendingWrites = 0;
@@ -519,6 +553,32 @@ const _generateShiftsForTemplate = async ({templateId, template: rawTemplate}) =
 
     const generatedShiftId = _buildGeneratedShiftId({templateId, shiftStartUtc});
     const shiftRef = db.collection(SHIFTS_COLLECTION).doc(generatedShiftId);
+
+    const shiftStartMs = shiftStartUtc.toMillis();
+    if (
+      baseShiftExists === null &&
+      baseShiftId &&
+      baseShiftId !== generatedShiftId &&
+      baseShiftStartMs !== null &&
+      shiftStartMs === baseShiftStartMs &&
+      shiftStartMs > nowMs
+    ) {
+      baseShiftExists = (await db.collection(SHIFTS_COLLECTION).doc(baseShiftId).get()).exists;
+    }
+    const slotSkip = _slotSkipReason({
+      shiftStartMs,
+      nowMs,
+      baseShiftStartMs,
+      baseShiftExists: baseShiftExists === true,
+    });
+    if (slotSkip === 'already_started') {
+      skippedAlreadyStarted += 1;
+      continue;
+    }
+    if (slotSkip === 'first_class_holds_slot') {
+      skippedFirstClassHoldsSlot += 1;
+      continue;
+    }
 
     // Check the deterministic slot doc first so admin/teacher edits are never
     // overwritten (and so conflict checks don't mask those skip reasons).
@@ -618,7 +678,7 @@ const _generateShiftsForTemplate = async ({templateId, template: rawTemplate}) =
       {merge: true},
     );
 
-  return {created, skippedConflicts, skippedTeacherModified, skippedAdminModified, skippedDeleted, skippedTerminalState, skippedNotStarted, skippedOutsideEndDate, skippedNoMatch, skippedPaused, skippedUnchanged};
+  return {created, skippedConflicts, skippedTeacherModified, skippedAdminModified, skippedDeleted, skippedTerminalState, skippedNotStarted, skippedOutsideEndDate, skippedNoMatch, skippedPaused, skippedUnchanged, skippedAlreadyStarted, skippedFirstClassHoldsSlot};
 };
 
 // Remove legacy generated shifts so the dev UI doesn't show duplicates.
@@ -1261,19 +1321,49 @@ const _exclusionForDeletedShift = ({shift, template, authType, authId, now = new
   return {templateId, excludedDay: day.toJSDate()};
 };
 
+/**
+ * The same, for the first class of a series. That class is not a generated
+ * one: it is the class the series was made from, and it shares its id with
+ * the series. Nothing recorded its deletion, so the next nightly run found
+ * its original slot empty and wrote the class back.
+ *
+ * The day excluded is the one the series first put the class on, which is
+ * the slot the generator would refill, wherever the class had been moved to
+ * since.
+ */
+const _exclusionForDeletedFirstClass = ({shiftId, shift, template, authType, authId, now = new Date()}) => {
+  if (!shiftId || !shift || shift.generated_from_template === true) return null;
+  if (!template || template.is_active === false) return null;
+  if ((template.base_shift_id || '').toString().trim() !== shiftId) return null;
+  const type = (authType || '').toString().trim().toLowerCase();
+  if (!authId || type === 'system' || type === 'service_account' || _isTechnicalActor(authId)) return null;
+  const originalStart = _toJsDate(template.base_shift_start);
+  if (!originalStart || originalStart.getTime() <= now.getTime()) return null;
+  const timezone = _normalizeTimezone(template.admin_timezone || 'UTC');
+  const day = DateTime.fromJSDate(originalStart, {zone: timezone}).startOf('day');
+  return {templateId: shiftId, excludedDay: day.toJSDate()};
+};
+
 const onGeneratedShiftDeleted = onDocumentDeletedWithAuthContext('teaching_shifts/{shiftId}', async (event) => {
   if (!_isTemplatesEnabledProject()) return;
   const shift = event.data?.data ? event.data.data() : null;
-  const templateId = (shift?.template_id || '').toString().trim();
-  if (!templateId || shift?.generated_from_template !== true) return;
+  const generated = shift?.generated_from_template === true;
+  // A generated class names its series; the first class of a series is the
+  // series' own id.
+  const templateId = generated ? (shift?.template_id || '').toString().trim() : event.params.shiftId;
+  if (!shift || !templateId) return;
   const templateRef = admin.firestore().collection(TEMPLATE_COLLECTION).doc(templateId);
   const templateSnap = await templateRef.get();
-  const exclusion = _exclusionForDeletedShift({
-    shift,
-    template: templateSnap.exists ? templateSnap.data() : null,
-    authType: event.authType,
-    authId: event.authId,
-  });
+  const template = templateSnap.exists ? templateSnap.data() : null;
+  const exclusion = generated
+    ? _exclusionForDeletedShift({shift, template, authType: event.authType, authId: event.authId})
+    : _exclusionForDeletedFirstClass({
+      shiftId: event.params.shiftId,
+      shift,
+      template,
+      authType: event.authType,
+      authId: event.authId,
+    });
   if (!exclusion) return;
   const excluded = admin.firestore.Timestamp.fromDate(exclusion.excludedDay);
   // update(), not set({merge:true}): the merge form silently drops nested arrayUnion.
@@ -1329,7 +1419,13 @@ const onTeacherDeleted = onDocumentDeleted('users/{userId}', async (event) => {
 });
 
 module.exports = {
-  __test__: {_isDayPaused, _matchesRecurrence, _cleanupCandidateFilter, _exclusionForDeletedShift},
+  __test__: {
+    _isDayPaused,
+    _matchesRecurrence,
+    _cleanupCandidateFilter,
+    _exclusionForDeletedShift,
+    _exclusionForDeletedFirstClass,
+  },
   onGeneratedShiftDeleted,
   generateDailyShifts,
   createShiftTemplate,
@@ -1351,5 +1447,6 @@ module.exports = {
     _normalizeTimezone,
     _parseHHmm,
     _shouldSkipRegenerationForExistingShift,
+    _slotSkipReason,
   },
 };

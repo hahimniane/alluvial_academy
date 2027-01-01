@@ -5,6 +5,9 @@ import {
   clockShiftFor,
   formatClockedHours,
   initialSection,
+  mergeClockShifts,
+  nextClockBoundary,
+  openClockIn,
   runningShift,
   sectionHours,
   sectionSignal,
@@ -129,14 +132,72 @@ test("clock-in opens a minute before the start and closes at the end", () => {
   assert.equal(clockShiftFor([ending], "teaching", NOW), ending);
 });
 
-test("the running session wins, then the earliest open clock-in", () => {
+test("the running session wins, then the class that started last", () => {
   const first = shift({ start: new Date(2027, 5, 16, 9, 0) });
   const second = shift({ start: new Date(2027, 5, 16, 9, 45) });
-  assert.equal(clockShiftFor([second, first], "teaching", NOW), first);
-  const running = shift({ start: new Date(2027, 5, 16, 6, 0), end: new Date(2027, 5, 16, 7, 0), clockedIn: true });
+  assert.equal(clockShiftFor([second, first], "teaching", NOW), second);
+  assert.equal(clockShiftFor([first, second], "teaching", NOW), second);
+  const running = shift({ start: new Date(2027, 5, 16, 9, 15), end: new Date(2027, 5, 16, 10, 15), clockedIn: true });
   assert.equal(clockShiftFor([second, first, running], "teaching", NOW), running);
-  assert.equal(runningShift([second, first, running]), running);
-  assert.equal(runningShift([second, first]), null);
+  assert.equal(runningShift([second, first, running], NOW), running);
+  assert.equal(runningShift([second, first], NOW), null);
+});
+
+test("in the last minute of one class, a clock-in goes to the class that is starting", () => {
+  // 11:00-12:00 then 12:00-13:00, and the teacher presses at 11:59:30.
+  const at = new Date(2027, 5, 16, 11, 59, 30);
+  const ending = shift({ id: "a", start: new Date(2027, 5, 16, 11, 0), end: new Date(2027, 5, 16, 12, 0) });
+  const starting = shift({ id: "b", start: new Date(2027, 5, 16, 12, 0), end: new Date(2027, 5, 16, 13, 0) });
+  assert.equal(openClockIn([ending, starting], at), starting);
+  assert.equal(clockShiftFor([ending, starting], "teaching", at), starting);
+  // Two minutes earlier the next class is not open yet: the current one is all there is.
+  assert.equal(openClockIn([ending, starting], new Date(2027, 5, 16, 11, 57, 30)), ending);
+  // Two copies of the same class: always the same one, whatever order they came in.
+  const twin = { ...starting, id: "c" };
+  assert.equal(openClockIn([twin, starting], at), starting);
+  assert.equal(openClockIn([starting, twin], at), starting);
+});
+
+test("a cancelled class is never clocked into", () => {
+  const cancelled = shift({ status: "cancelled" });
+  const kept = shift({ start: new Date(2027, 5, 16, 9, 0), status: "scheduled" });
+  assert.equal(openClockIn([cancelled], NOW), null);
+  assert.equal(openClockIn([cancelled, kept], NOW), kept);
+  assert.equal(clockShiftFor([{ ...cancelled, status: " Cancelled " }], "teaching", NOW), null);
+});
+
+test("a session left open on a class that is over does not hide the next clock-in", () => {
+  // The page was loaded during the 9:00 class and never read again. That
+  // class ended at 10:00; it is 10:00:30 and the 10:00 class has begun.
+  const at = new Date(2027, 5, 16, 10, 0, 30);
+  const stale = shift({ id: "a", start: new Date(2027, 5, 16, 9, 0), end: new Date(2027, 5, 16, 10, 0), clockedIn: true });
+  const next = shift({ id: "b", start: new Date(2027, 5, 16, 10, 0), end: new Date(2027, 5, 16, 11, 0) });
+  assert.equal(clockShiftFor([stale, next], "teaching", at), next);
+  assert.equal(runningShift([stale, next], at), null);
+  // While the class is still on, the session is the one shown.
+  assert.equal(clockShiftFor([stale, next], "teaching", new Date(2027, 5, 16, 9, 59, 30)), stale);
+});
+
+test("the page knows when to look again: a clock-in opening or a class ending", () => {
+  const first = shift({ start: new Date(2027, 5, 16, 9, 0), end: new Date(2027, 5, 16, 10, 30) });
+  const second = shift({ start: new Date(2027, 5, 16, 14, 0), end: new Date(2027, 5, 16, 15, 0) });
+  assert.deepEqual(nextClockBoundary([second, first], NOW), new Date(2027, 5, 16, 10, 30));
+  assert.deepEqual(nextClockBoundary([second, first], new Date(2027, 5, 16, 10, 30)), new Date(2027, 5, 16, 13, 59));
+  assert.deepEqual(nextClockBoundary([second, first], new Date(2027, 5, 16, 13, 59)), new Date(2027, 5, 16, 15, 0));
+  assert.equal(nextClockBoundary([second, first], new Date(2027, 5, 16, 15, 0)), null);
+  assert.equal(nextClockBoundary([shift({ start: null, end: null })], NOW), null);
+});
+
+test("re-reading today keeps the rest of the list and drops what is gone", () => {
+  const item = (id: string, start: Date) => ({ id, start });
+  const lastMonth = item("old", new Date(2027, 4, 10, 9, 0));
+  const todayMoved = item("moved", new Date(2027, 5, 16, 9, 0));
+  const todayDeleted = item("deleted", new Date(2027, 5, 16, 12, 0));
+  const nextWeek = item("later", new Date(2027, 5, 23, 9, 0));
+  const fresh = [item("moved", new Date(2027, 5, 16, 15, 0)), item("new", new Date(2027, 5, 16, 11, 0))];
+  const merged = mergeClockShifts([lastMonth, todayMoved, todayDeleted, nextWeek], fresh, NOW);
+  assert.deepEqual(merged.map((s) => s.id), ["old", "new", "moved", "later"]);
+  assert.deepEqual(merged.find((s) => s.id === "moved")?.start, new Date(2027, 5, 16, 15, 0));
 });
 
 test("a section says when it is running or ready", () => {

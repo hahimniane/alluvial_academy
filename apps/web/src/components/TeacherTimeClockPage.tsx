@@ -2,18 +2,23 @@
 
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { collection, doc, getDocs, limit, orderBy, query, runTransaction, serverTimestamp, Timestamp, updateDoc, where } from "firebase/firestore";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CalendarDays, Clock3, Download, Eye, LogIn, LogOut, MapPin, Menu, Pencil, Send, Shuffle, TimerReset, X } from "lucide-react";
 import { auth, db } from "@/lib/firebase";
 import { fetchTeacherShiftDocs } from "@/lib/teacherShiftQueries";
 import { getCurrentUserRecord, isCurrentUserTeacher } from "@/lib/userRoles";
 import { TeacherAccessPrompt, TeacherShell, openTeacherMobileMenu } from "@/components/TeacherDashboardHome";
 import { tr, dateLocale} from "@/lib/i18n";
+import { useNow } from "@/lib/useNow";
+import { syncServerClock, trueNow } from "@/lib/serverClock";
 import {
   clockSectionOf,
+  CLOCK_WINDOW_DAYS,
   clockShiftFor,
   formatClockedHours,
   initialSection,
+  mergeClockShifts,
+  nextClockBoundary,
   runningShift,
   sectionHours,
   sectionLabel,
@@ -143,27 +148,29 @@ export function TeacherTimeClockPage() {
   // Teaching and leadership each have their own clock, hours and timesheet list.
   const clockShifts = useMemo(() => shifts.map((shift) => ({ ...shift, clockedIn: isClockedIn(shift) })), [shifts]);
   const sections = useMemo(() => sectionsOf(clockShifts, entries), [clockShifts, entries]);
+  // The clock follows the time while the page stays open: what can be clocked
+  // into at 9:59 is not what could be when the page loaded at 9:50.
+  const now = useNow();
   const section = useMemo(
-    () => (pickedSection && sections.includes(pickedSection) ? pickedSection : initialSection(clockShifts, sections, new Date())),
-    [pickedSection, sections, clockShifts],
+    () => (pickedSection && sections.includes(pickedSection) ? pickedSection : initialSection(clockShifts, sections, now)),
+    [pickedSection, sections, clockShifts, now],
   );
   const sectionEntries = useMemo(() => entries.filter((entry) => entry.section === section), [entries, section]);
-  const hours = useMemo(() => sectionHours(entries.map(clockedEntryOf), section, new Date()), [entries, section]);
+  const hours = useMemo(() => sectionHours(entries.map(clockedEntryOf), section, now), [entries, section, now]);
   const signals = useMemo(() => {
-    const now = new Date();
     const found: Partial<Record<ClockSection, SectionSignal>> = {};
     sections.forEach((item) => { found[item] = sectionSignal(clockShifts, item, now); });
     return found;
-  }, [sections, clockShifts]);
+  }, [sections, clockShifts, now]);
   const visibleEntries = useMemo(() => filterEntries(sectionEntries, timeFilter), [sectionEntries, timeFilter]);
   const visibleMobileEntries = useMemo(() => filterByStatus(filterEntries(sectionEntries, mobileTimeFilter), statusFilter), [sectionEntries, mobileTimeFilter, statusFilter]);
   const draftEntries = useMemo(() => sectionEntries.filter((entry) => entry.status.toLowerCase() === "draft"), [sectionEntries]);
-  const activeShift = useMemo(() => clockShiftFor(clockShifts, section, new Date()), [clockShifts, section]);
+  const activeShift = useMemo(() => clockShiftFor(clockShifts, section, now), [clockShifts, section, now]);
   // One session runs at a time: the other section waits until it is clocked out.
   const runningElsewhere = useMemo(() => {
-    const running = runningShift(clockShifts);
+    const running = runningShift(clockShifts, now);
     return running && running.id !== activeShift?.id ? running : null;
-  }, [clockShifts, activeShift]);
+  }, [clockShifts, activeShift, now]);
 
   const showNotice = (message: string) => {
     setNotice(message);
@@ -180,6 +187,50 @@ export function TeacherTimeClockPage() {
     setShifts(loadedShifts);
   };
 
+  // What the page holds about today goes stale while it is open: the class is
+  // clocked out for the teacher when it ends, a class is moved, a clock-in is
+  // made on the phone. Today's classes are read again when a clock-in opens,
+  // when a class ends, and when the teacher comes back to the tab.
+  const uid = currentUser?.uid ?? "";
+  const reloadClock = useCallback(async () => {
+    if (!uid) return;
+    const fresh = await loadClockShifts(uid);
+    setShifts((current) => mergeClockShifts(current, fresh, trueNow()));
+  }, [uid]);
+  const clockBusyRef = useRef(false);
+  useEffect(() => {
+    clockBusyRef.current = clockBusy;
+  }, [clockBusy]);
+  const lastClockRefresh = useRef(0);
+  const refreshClock = useCallback((minGapMs: number) => {
+    if (clockBusyRef.current || Date.now() - lastClockRefresh.current < minGapMs) return;
+    lastClockRefresh.current = Date.now();
+    void reloadClock().catch(() => undefined);
+  }, [reloadClock]);
+  useEffect(() => {
+    if (!uid) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refreshClock(30_000);
+    };
+    const onFocus = () => refreshClock(30_000);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [uid, refreshClock]);
+  const boundary = useMemo(() => nextClockBoundary(shifts, now)?.getTime() ?? 0, [shifts, now]);
+  useEffect(() => {
+    if (!uid || !boundary) return;
+    // A few seconds after it, so the clock-out made for the teacher at the end
+    // of the class is already there to be read.
+    const wait = Math.max(0, boundary - trueNow().getTime()) + 8_000;
+    if (wait > 6 * 60 * 60 * 1000) return;
+    const timer = window.setTimeout(() => refreshClock(0), wait);
+    return () => window.clearTimeout(timer);
+  }, [uid, boundary, refreshClock]);
+
   const handleClockAction = async () => {
     if (!currentUser || !activeShift || clockBusy) return;
     if (runningElsewhere) {
@@ -188,19 +239,31 @@ export function TeacherTimeClockPage() {
     }
     setClockBusy(true);
     try {
-      const action = clockAction(activeShift);
+      await syncServerClock();
+      const shown = clockAction(activeShift);
+      if (shown.kind === "disabled") {
+        showNotice(shown.disabledMessage);
+        return;
+      }
+      const location = await getBrowserLocation();
+      // Which class this press is for is settled now, at the moment it is
+      // acted on: the card may have been drawn some seconds ago, and a class
+      // may have opened since.
+      const target = clockShiftFor(clockShifts, section, trueNow()) ?? activeShift;
+      const action = clockAction(target);
       if (action.kind === "disabled") {
         showNotice(action.disabledMessage);
         return;
       }
-      const location = await getBrowserLocation();
       const result = action.kind === "clockOut"
-        ? await clockOutOfShift(currentUser, activeShift, location)
-        : await clockInToShift(currentUser, activeShift, location);
+        ? await clockOutOfShift(currentUser, target, location)
+        : await clockInToShift(currentUser, target, location);
       showNotice(result.message);
       await refreshData(currentUser);
     } catch (error) {
       showNotice(error instanceof Error ? error.message : "Could not update the clock.");
+      // A refusal usually means the page was behind: read the clock again.
+      await reloadClock().catch(() => undefined);
     } finally {
       setClockBusy(false);
     }
@@ -1083,6 +1146,12 @@ async function loadTeacherShifts(uid: string) {
   return Array.from(byId.values()).sort((a, b) => (a.start?.getTime() ?? 0) - (b.start?.getTime() ?? 0));
 }
 
+/** The classes and duties around today: all the clock needs, a handful of reads. */
+async function loadClockShifts(uid: string) {
+  const docs = await fetchTeacherShiftDocs(uid, { daysBack: CLOCK_WINDOW_DAYS, daysForward: CLOCK_WINDOW_DAYS, cap: 60 });
+  return docs.map((docSnap) => normalizeShift(docSnap.id, docSnap.data() as Record<string, unknown>));
+}
+
 function normalizeTimesheet(id: string, data: Record<string, unknown>): TimesheetEntry {
   const parsedDate = dateValue(data.clock_in_timestamp ?? data.clockInTimestamp ?? data.date ?? data.created_at ?? data.createdAt);
   const clockInTimestamp = dateValue(data.clock_in_timestamp ?? data.clockInTimestamp);
@@ -1172,7 +1241,7 @@ type ClockAction =
 function clockAction(shift: TeacherShift): ClockAction {
   if (isClockedIn(shift)) return { kind: "clockOut", label: "Clock Out" };
   if (canClockInNow(shift)) return { kind: "clockIn", label: "Clock In Now" };
-  if (shift.start && shift.start > new Date()) {
+  if (shift.start && shift.start > trueNow()) {
     return { kind: "disabled", label: "Program Clock In", disabledMessage: "Too early to clock in. Please wait until the shift starts." };
   }
   return { kind: "disabled", label: "Clock In Unavailable", disabledMessage: "No valid shift is available for clock-in right now." };
@@ -1180,7 +1249,9 @@ function clockAction(shift: TeacherShift): ClockAction {
 
 function canClockInNow(shift: TeacherShift) {
   if (!shift.start || !shift.end || isClockedIn(shift)) return false;
-  const now = new Date();
+  // A cancelled class is not taught, so it is never clocked into.
+  if (shift.status.trim().toLowerCase() === "cancelled") return false;
+  const now = trueNow();
   const windowStart = new Date(shift.start.getTime() - 60_000);
   return now >= windowStart && now <= shift.end;
 }
@@ -1228,7 +1299,9 @@ async function clockInToShift(user: User, shift: TeacherShift, location: Browser
   if (!canClockInNow(shift)) throw new Error(tr("Shift not found or not valid for clock-in right now"));
   const openEntry = await findOpenTimesheetEntry(user.uid, shift.id);
   if (openEntry) throw new Error(tr("You are already clocked in to this shift"));
-  const now = new Date();
+  // The real time, not the computer's: it is what the lateness and the time
+  // worked are counted from.
+  const now = trueNow();
   const payRateSource = shift.hourlyRate > 0 ? "teaching_shift_rate" : "timesheet_fallback_rate";
   const timesheetRef = doc(collection(db, "timesheet_entries"));
   const shiftRef = doc(db, "teaching_shifts", shift.id);
@@ -1295,7 +1368,7 @@ async function clockInToShift(user: User, shift: TeacherShift, location: Browser
 async function clockOutOfShift(user: User, shift: TeacherShift, location: BrowserLocation) {
   const openEntry = await findOpenTimesheetEntry(user.uid, shift.id);
   if (!openEntry) throw new Error(tr("No active clock-in found for this shift."));
-  const now = new Date();
+  const now = trueNow();
   const clockIn = dateValue(openEntry.data.clock_in_timestamp) ?? shift.clockInTime ?? shift.start ?? now;
   const effectiveStart = shift.start && clockIn < shift.start ? shift.start : clockIn;
   const effectiveEnd = shift.end && now > shift.end ? shift.end : now;
