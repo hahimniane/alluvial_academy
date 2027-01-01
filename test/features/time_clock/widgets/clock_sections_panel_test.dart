@@ -468,7 +468,8 @@ void main() {
       expect(presses.clockOuts, isEmpty);
     });
 
-    testWidgets('offers the earliest class whose window is open',
+    testWidgets(
+        'of the classes whose window is open, offers the one that started last',
         (tester) async {
       await _pump(
         tester,
@@ -480,8 +481,8 @@ void main() {
         ]),
       );
 
-      expect(find.text('card: First class'), findsOneWidget);
-      expect(find.text('card: Second class'), findsNothing);
+      expect(find.text('card: Second class'), findsOneWidget);
+      expect(find.text('card: First class'), findsNothing);
     });
 
     testWidgets('programs a class that has not started yet', (tester) async {

@@ -83,32 +83,106 @@ export type ClockShift = {
   end: Date | null;
   /** Clocked in and not yet out. */
   clockedIn: boolean;
+  id?: string;
+  status?: string;
 };
 
+/** What the clock-in rules read from a class or duty. */
+export type ClockWindowItem = { start: Date | null; end: Date | null; id?: string; status?: string };
+
 /** A minute before the start until the end. */
-function inClockWindow(shift: ClockShift, now: Date) {
+export function inClockWindow(shift: ClockWindowItem, now: Date) {
   if (!shift.start || !shift.end) return false;
   return now.getTime() >= shift.start.getTime() - 60_000 && now <= shift.end;
 }
 
+function isCancelled(shift: ClockWindowItem) {
+  return String(shift.status ?? "").trim().toLowerCase() === "cancelled";
+}
+
 /**
- * The class or duty a section's clock is on: the one the person is clocked in
- * to, otherwise the earliest one whose clock-in is open.
+ * The class or duty a clock-in goes to at `now`: of those whose clock-in is
+ * open, the one that started last.
+ *
+ * With back-to-back classes, the minute before the second one starts is also
+ * the last minute of the first. A clock-in pressed then is for the class that
+ * is starting. Given to the class that is ending, it is closed seconds later
+ * with no time worked, and the class the teacher then teaches has no clock-in.
  */
-export function clockShiftFor<T extends ClockShift>(shifts: readonly T[], section: ClockSection, now: Date): T | null {
-  const own = shifts.filter((shift) => clockSectionOf(shift.category) === section);
-  const running = own.find((shift) => shift.clockedIn);
-  if (running) return running;
+export function openClockIn<T extends ClockWindowItem>(shifts: readonly T[], now: Date): T | null {
   return (
-    own
-      .filter((shift) => inClockWindow(shift, now))
-      .sort((a, b) => (a.start?.getTime() ?? 0) - (b.start?.getTime() ?? 0))[0] ?? null
+    shifts
+      .filter((shift) => !isCancelled(shift) && inClockWindow(shift, now))
+      .sort(
+        (a, b) =>
+          (b.start?.getTime() ?? 0) - (a.start?.getTime() ?? 0) || String(a.id ?? "").localeCompare(String(b.id ?? "")),
+      )[0] ?? null
   );
 }
 
+/**
+ * Clocked in to something that is not over. Everyone is clocked out at the
+ * end of their class or duty, so a session still shown as open after that is
+ * a page that has not caught up, and it must not hide the next clock-in.
+ */
+function isRunning(shift: ClockShift, now: Date) {
+  return shift.clockedIn && (!shift.end || now <= shift.end);
+}
+
+/**
+ * The class or duty a section's clock is on: the one the person is clocked in
+ * to, otherwise the one a clock-in would go to.
+ */
+export function clockShiftFor<T extends ClockShift>(shifts: readonly T[], section: ClockSection, now: Date): T | null {
+  const own = shifts.filter((shift) => clockSectionOf(shift.category) === section);
+  return own.find((shift) => isRunning(shift, now)) ?? openClockIn(own, now);
+}
+
+/**
+ * The next moment after `now` at which what can be clocked into changes: a
+ * clock-in opening (a minute before a start) or a class or duty ending. Null
+ * when nothing is coming.
+ */
+export function nextClockBoundary(shifts: readonly { start: Date | null; end: Date | null }[], now: Date): Date | null {
+  let next: number | null = null;
+  const consider = (at: number) => {
+    if (at > now.getTime() && (next === null || at < next)) next = at;
+  };
+  for (const shift of shifts) {
+    if (shift.start) consider(shift.start.getTime() - 60_000);
+    if (shift.end) consider(shift.end.getTime());
+  }
+  return next === null ? null : new Date(next);
+}
+
+/** How many days either side of today an open page re-reads for its clock. */
+export const CLOCK_WINDOW_DAYS = 1;
+
+/**
+ * `current` with the classes around `now` replaced by `fresh`, the ones just
+ * read again: a class deleted or moved out of those days goes, and the rest
+ * of the list stays as it was.
+ */
+export function mergeClockShifts<T extends { id: string; start: Date | null }>(
+  current: readonly T[],
+  fresh: readonly T[],
+  now: Date,
+): T[] {
+  const day = 24 * 60 * 60 * 1000;
+  const from = now.getTime() - CLOCK_WINDOW_DAYS * day;
+  const to = now.getTime() + CLOCK_WINDOW_DAYS * day;
+  const freshIds = new Set(fresh.map((shift) => shift.id));
+  const kept = current.filter((shift) => {
+    if (freshIds.has(shift.id)) return false;
+    const start = shift.start?.getTime();
+    return start === undefined || start < from || start > to;
+  });
+  return [...kept, ...fresh].sort((a, b) => (a.start?.getTime() ?? 0) - (b.start?.getTime() ?? 0));
+}
+
 /** The class or duty the person is clocked in to right now, whichever section it is in. */
-export function runningShift<T extends ClockShift>(shifts: readonly T[]): T | null {
-  return shifts.find((shift) => shift.clockedIn) ?? null;
+export function runningShift<T extends ClockShift>(shifts: readonly T[], now: Date): T | null {
+  return shifts.find((shift) => isRunning(shift, now)) ?? null;
 }
 
 export type SectionSignal = "running" | "ready" | null;

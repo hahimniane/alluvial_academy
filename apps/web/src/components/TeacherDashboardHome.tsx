@@ -47,7 +47,9 @@ import { auth, db } from "@/lib/firebase";
 import { fetchTeacherShiftDocs } from "@/lib/teacherShiftQueries";
 import { getCurrentUserRecord, isCurrentUserTeacher, rolesForUserRecord } from "@/lib/userRoles";
 import { applyLocale, useT, tr, dateLocale, markLocaleHydrated } from "@/lib/i18n";
-import { clockSectionOf, sectionLabel, type ClockSection } from "@/lib/clockSections";
+import { clockSectionOf, openClockIn, sectionLabel, type ClockSection } from "@/lib/clockSections";
+import { useNow } from "@/lib/useNow";
+import { syncServerClock, trueNow } from "@/lib/serverClock";
 
 type AccessState = "checking" | "signedOut" | "allowed" | "denied";
 type UserRecord = Record<string, unknown>;
@@ -263,7 +265,9 @@ function TeacherHomeContent({
   const [pendingFormsOpen, setPendingFormsOpen] = useState(false);
   const [clockBusy, setClockBusy] = useState(false);
   const [clockNotice, setClockNotice] = useState("");
-  const now = new Date();
+  // Kept current, so the clock card offers a class when its clock-in opens
+  // and not only when the page happens to be loaded at that moment.
+  const now = useNow();
   const weekStart = startOfWeek(now);
   const weekEnd = addDays(weekStart, 7);
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -293,14 +297,24 @@ function TeacherHomeContent({
   const pendingFormShifts = data.shifts
     .filter((shift) => shift.end && shift.end < now && isFormRequiredStatus(shift.status) && !data.completedFormShiftIds.has(shift.id))
     .sort((a, b) => (b.start?.getTime() ?? 0) - (a.start?.getTime() ?? 0));
-  const activeShift = data.shifts.find(isDashboardClockedIn) ?? data.shifts.filter(canDashboardClockIn).sort((a, b) => (a.start?.getTime() ?? 0) - (b.start?.getTime() ?? 0))[0] ?? null;
+  // The running session, unless its class is over (it has been closed for the
+  // teacher); otherwise the class a clock-in goes to: the one that is starting,
+  // not the one with a minute left.
+  const clockShiftAt = (at: Date) =>
+    data.shifts.find((shift) => isDashboardClockedIn(shift) && (!shift.end || at <= shift.end)) ??
+    openClockIn(data.shifts.filter(canDashboardClockIn), at);
+  const activeShift = clockShiftAt(now);
 
   const performClockAction = async () => {
     if (!activeShift || !user || clockBusy) return;
     setClockBusy(true); setClockNotice("");
     try {
+      await syncServerClock();
       const location = await getDashboardLocation();
-      const result = isDashboardClockedIn(activeShift) ? await dashboardClockOut(user, activeShift, location) : await dashboardClockIn(user, activeShift, location);
+      // Settled at the moment it is acted on: a class may have opened since
+      // the card was drawn.
+      const target = clockShiftAt(trueNow()) ?? activeShift;
+      const result = isDashboardClockedIn(target) ? await dashboardClockOut(user, target, location) : await dashboardClockIn(user, target, location);
       setClockNotice(result);
       onRetry();
     } catch (cause) { setClockNotice(clockError(cause)); }
@@ -1085,7 +1099,7 @@ function isMissedStatus(status: string) {
 function isFormRequiredStatus(status: string) { return isCompletedStatus(status) || isMissedStatus(status); }
 
 function isDashboardClockedIn(shift: TeacherShift) { return Boolean((shift.isClockedIn || shift.status.toLowerCase() === "active") && shift.clockInTime && !shift.clockOutTime); }
-function canDashboardClockIn(shift: TeacherShift) { if (!shift.start || !shift.end || isDashboardClockedIn(shift) || isClosedStatus(shift.status)) return false; const now = new Date(); return now >= new Date(shift.start.getTime() - 60_000) && now <= shift.end; }
+function canDashboardClockIn(shift: TeacherShift) { if (!shift.start || !shift.end || isDashboardClockedIn(shift) || isClosedStatus(shift.status)) return false; const now = trueNow(); return now >= new Date(shift.start.getTime() - 60_000) && now <= shift.end; }
 function elapsedLabel(start: Date | null) { const milliseconds = start ? Math.max(0, Date.now() - start.getTime()) : 0; const hours = Math.floor(milliseconds / 3_600_000); const minutes = Math.floor(milliseconds % 3_600_000 / 60_000); return `${hours}h ${String(minutes).padStart(2, "0")}m`; }
 
 type DashboardLocation = { latitude: number; longitude: number; address: string; neighborhood: string };
@@ -1094,7 +1108,7 @@ async function getDashboardLocation(): Promise<DashboardLocation> { if (!("geolo
 async function dashboardClockIn(user: User, shift: TeacherShift, location: DashboardLocation) {
   if (!canDashboardClockIn(shift)) throw new Error(tr("This shift is not available for clock-in right now."));
   if (await findDashboardOpenEntry(user.uid, shift.id)) throw new Error(tr("You are already clocked in to this shift."));
-  const now = new Date(); const timesheetRef = doc(collection(db, "timesheet_entries")); const shiftRef = doc(db, "teaching_shifts", shift.id);
+  const now = trueNow(); const timesheetRef = doc(collection(db, "timesheet_entries")); const shiftRef = doc(db, "teaching_shifts", shift.id);
   await runTransaction(db, async (transaction) => {
     const currentSnap = await transaction.get(shiftRef); if (!currentSnap.exists()) throw new Error(tr("This shift is no longer available."));
     const current = currentSnap.data() as Record<string, unknown>; if (dateValue(current.clock_in_time ?? current.clockInTime) && !dateValue(current.clock_out_time ?? current.clockOutTime)) throw new Error(tr("You are already clocked in to this shift."));
@@ -1106,7 +1120,7 @@ async function dashboardClockIn(user: User, shift: TeacherShift, location: Dashb
 
 async function dashboardClockOut(user: User, shift: TeacherShift, location: DashboardLocation) {
   const open = await findDashboardOpenEntry(user.uid, shift.id); if (!open) throw new Error(tr("No active clock-in found for this shift."));
-  const now = new Date(); const clockIn = dateValue(open.data.clock_in_timestamp) ?? shift.clockInTime ?? shift.start ?? now; const effectiveStart = shift.start && clockIn < shift.start ? shift.start : clockIn; const effectiveEnd = shift.end && now > shift.end ? shift.end : now; const duration = Math.max(0, effectiveEnd.getTime() - effectiveStart.getTime()); const hours = duration / 3_600_000; const shiftRef = doc(db, "teaching_shifts", shift.id);
+  const now = trueNow(); const clockIn = dateValue(open.data.clock_in_timestamp) ?? shift.clockInTime ?? shift.start ?? now; const effectiveStart = shift.start && clockIn < shift.start ? shift.start : clockIn; const effectiveEnd = shift.end && now > shift.end ? shift.end : now; const duration = Math.max(0, effectiveEnd.getTime() - effectiveStart.getTime()); const hours = duration / 3_600_000; const shiftRef = doc(db, "teaching_shifts", shift.id);
   await runTransaction(db, async (transaction) => { const entrySnap = await transaction.get(open.ref); if (!entrySnap.exists() || dateValue(entrySnap.data().clock_out_timestamp) || stringValue(entrySnap.data().end_time)) throw new Error(tr("This shift has already been clocked out.")); const shiftSnap = await transaction.get(shiftRef); if (!shiftSnap.exists()) throw new Error(tr("This shift is no longer available.")); transaction.update(open.ref, { end_time: dashboardTime(effectiveEnd), total_hours: dashboardDuration(duration), clock_out_timestamp: Timestamp.fromDate(now), effective_end_timestamp: Timestamp.fromDate(effectiveEnd), total_pay: hours * shift.hourlyRate, payment_amount: hours * shift.hourlyRate, status: "pending", completion_method: "manual", clock_out_status: deviationStatus(now, shift.end), clock_out_deviation_minutes: deviationMinutes(now, shift.end), clock_out_latitude: location.latitude, clock_out_longitude: location.longitude, clock_out_address: location.address, clock_out_neighborhood: location.neighborhood, clock_out_platform: "web", updated_at: serverTimestamp() }); transaction.update(shiftRef, { last_modified: Timestamp.fromDate(now), clock_out_time: Timestamp.fromDate(now) }); });
   return `Successfully clocked out from ${shift.title}`;
 }

@@ -1672,27 +1672,22 @@ class TeacherAuditService {
     return (d['status'] ?? '').toString().toLowerCase() == 'rejected';
   }
 
-  /// Whether [timesheetShiftKey] refers to teaching shift document [shiftDocId]
-  /// (exact match or legacy last-8 / suffix rules used elsewhere in this service).
-  static bool _timesheetShiftKeyLinksToTeachingShift(
+  /// Whether a clock-in stored against [timesheetShiftKey] is a clock-in for
+  /// the class [shiftDocId]: the ids are the same, whole.
+  ///
+  /// This used to accept the last 8 characters as a match. A generated class
+  /// id ends with its start time, so two classes of one teacher that start at
+  /// the same moment (a class and its duplicate) end with the same 8
+  /// characters: the clock-in for the one that was taught also counted for
+  /// the one that was not, and that one was rewritten from missed to
+  /// partially completed with no time worked.
+  @visibleForTesting
+  static bool timesheetShiftKeyLinksToTeachingShift(
     String timesheetShiftKey,
     String shiftDocId,
   ) {
     final t = timesheetShiftKey.trim();
-    if (t.isEmpty) return false;
-    if (t == shiftDocId) return true;
-    if (shiftDocId.length >= 8) {
-      final suf = shiftDocId.substring(shiftDocId.length - 8);
-      if (t == suf) return true;
-    }
-    if (t.length >= 8 && shiftDocId.endsWith(t.substring(t.length - 8))) {
-      return true;
-    }
-    if (shiftDocId.length >= 8 &&
-        t.endsWith(shiftDocId.substring(shiftDocId.length - 8))) {
-      return true;
-    }
-    return false;
+    return t.isNotEmpty && t == shiftDocId.trim();
   }
 
   /// True when a [missed] shift has a non-rejected timesheet row with a real
@@ -1724,7 +1719,7 @@ class TeacherAuditService {
       }
 
       final sid = (d['shift_id'] ?? d['shiftId'] ?? '').toString().trim();
-      if (!_timesheetShiftKeyLinksToTeachingShift(sid, shiftDocId)) continue;
+      if (!timesheetShiftKeyLinksToTeachingShift(sid, shiftDocId)) continue;
       return true;
     }
     return false;

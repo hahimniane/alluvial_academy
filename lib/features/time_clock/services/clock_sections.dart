@@ -182,6 +182,7 @@ class ClockShift {
     required this.start,
     required this.end,
     required this.section,
+    this.cancelled = false,
   });
 
   final String id;
@@ -189,6 +190,9 @@ class ClockShift {
   final DateTime start;
   final DateTime end;
   final ClockSection section;
+
+  /// A cancelled class or duty is never clocked into.
+  final bool cancelled;
 }
 
 /// Whether the session shown as open on [running] keeps a class or duty of
@@ -222,28 +226,39 @@ bool clockInWindowIsOpen({
   return !now.isBefore(opensAt) && !now.isAfter(end);
 }
 
-/// The items whose clock-in window is open at [now], earliest start first
-/// (then by id, so the order never depends on how they were loaded).
+/// The items whose clock-in window is open at [now], the one that started
+/// last first (then by id, so the order never depends on how they were
+/// loaded). The first is the one a clock-in goes to.
+///
+/// With back-to-back classes, the minute before the second one starts is also
+/// the last minute of the first. A clock-in pressed then is for the class
+/// that is starting. Given to the class that is ending, it is closed seconds
+/// later with no time worked, and the class the teacher then teaches has no
+/// clock-in at all.
+///
+/// [cancelled] leaves out what must never be clocked into.
 List<T> openForClockIn<T>(
   Iterable<T> items, {
   required DateTime now,
   required DateTime Function(T item) start,
   required DateTime Function(T item) end,
   required String Function(T item) id,
+  bool Function(T item)? cancelled,
 }) {
   final open = items
       .where((item) =>
+          !(cancelled?.call(item) ?? false) &&
           clockInWindowIsOpen(start: start(item), end: end(item), now: now))
       .toList();
   open.sort((a, b) {
-    final byStart = start(a).compareTo(start(b));
+    final byStart = start(b).compareTo(start(a));
     return byStart != 0 ? byStart : id(a).compareTo(id(b));
   });
   return open;
 }
 
-/// The class or duty of [section] to clock into at [now]: the one with the
-/// earliest start among those whose window is open, or null.
+/// The class or duty of [section] to clock into at [now]: the one that
+/// started last among those whose window is open, or null.
 ClockShift? clockShiftToClockInto(
   Iterable<ClockShift> shifts,
   ClockSection section,
@@ -255,6 +270,7 @@ ClockShift? clockShiftToClockInto(
     start: (shift) => shift.start,
     end: (shift) => shift.end,
     id: (shift) => shift.id,
+    cancelled: (shift) => shift.cancelled,
   );
   return open.isEmpty ? null : open.first;
 }

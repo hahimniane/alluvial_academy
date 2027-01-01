@@ -54,8 +54,10 @@ class ShiftTimesheetService {
   }
 
   /// The classes and duties whose clock-in window is open at [at]: from one
-  /// minute before the start until the end. Earliest start first, so the pick
-  /// never depends on the order Firestore returned them in.
+  /// minute before the start until the end, cancelled ones left out. The one
+  /// that started last comes first: it is the one a clock-in goes to, so that
+  /// in the last minute of a class the clock-in is for the class starting
+  /// next. The pick never depends on the order Firestore returned them in.
   static List<TeachingShift> shiftsOpenForClockIn(
     Iterable<TeachingShift> shifts, {
     DateTime? at,
@@ -68,6 +70,7 @@ class ShiftTimesheetService {
       start: (shift) => shift.shiftStart,
       end: (shift) => shift.shiftEnd,
       id: (shift) => shift.id,
+      cancelled: (shift) => shift.status == ShiftStatus.cancelled,
     );
   }
 
@@ -78,6 +81,7 @@ class ShiftTimesheetService {
         start: shift.shiftStart,
         end: shift.shiftEnd,
         section: sectionOfShift(shift),
+        cancelled: shift.status == ShiftStatus.cancelled,
       );
 
   /// The open session and all of the person's classes and duties, read the

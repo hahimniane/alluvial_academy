@@ -179,7 +179,8 @@ void main() {
       expect(sectionOf({'shift_category': 'retreat'}), ClockSection.teaching);
     });
 
-    test('offers the earliest start first, whatever the loading order', () {
+    test('offers the class that started last first, whatever the loading order',
+        () {
       final late = shift('late', ShiftCategory.teaching, DateTime(2026, 7, 9, 9, 40));
       final early = shift('early', ShiftCategory.teaching, DateTime(2026, 7, 9, 9, 10));
       final duty = shift('duty', ShiftCategory.leadership, DateTime(2026, 7, 9, 9, 20));
@@ -191,11 +192,11 @@ void main() {
               .map((s) => s.id)
               .toList();
 
-      expect(ids([late, tomorrow, duty, early]), ['early', 'duty', 'late']);
-      expect(ids([early, duty, late, tomorrow]), ['early', 'duty', 'late']);
+      expect(ids([late, tomorrow, duty, early]), ['late', 'duty', 'early']);
+      expect(ids([early, duty, late, tomorrow]), ['late', 'duty', 'early']);
       expect(
         ids([late, duty, early], section: ClockSection.teaching),
-        ['early', 'late'],
+        ['late', 'early'],
       );
       expect(
         ids([late, duty, early], section: ClockSection.leadership),
@@ -217,8 +218,49 @@ void main() {
           [next, tooEarly, ending, over],
           at: at,
         ).map((s) => s.id),
-        ['ending', 'next'],
+        ['next', 'ending'],
       );
+    });
+
+    test(
+        'in the last minute of a class, the clock-in is for the class that is starting',
+        () {
+      // 9:00-10:00 then 10:00-11:00, pressed at 9:59:30.
+      final pressed = DateTime(2026, 7, 9, 9, 59, 30);
+      final ending = shift('ending', ShiftCategory.teaching, DateTime(2026, 7, 9, 9));
+      final starting =
+          shift('starting', ShiftCategory.teaching, DateTime(2026, 7, 9, 10));
+
+      expect(
+        ShiftTimesheetService.shiftsOpenForClockIn([ending, starting],
+                at: pressed)
+            .first
+            .id,
+        'starting',
+      );
+      // Two minutes earlier the next class is not open: the current one is
+      // the only choice.
+      expect(
+        ShiftTimesheetService.shiftsOpenForClockIn([ending, starting],
+                at: DateTime(2026, 7, 9, 9, 57, 30))
+            .map((s) => s.id),
+        ['ending'],
+      );
+    });
+
+    test('a cancelled class is never offered', () {
+      final kept = shift('kept', ShiftCategory.teaching, DateTime(2026, 7, 9, 9, 10));
+      final cancelled =
+          shift('cancelled', ShiftCategory.teaching, DateTime(2026, 7, 9, 9, 40))
+              .copyWith(status: ShiftStatus.cancelled);
+
+      expect(
+        ShiftTimesheetService.shiftsOpenForClockIn([cancelled, kept], at: at)
+            .map((s) => s.id),
+        ['kept'],
+      );
+      expect(ShiftTimesheetService.clockShiftOf(cancelled).cancelled, isTrue);
+      expect(ShiftTimesheetService.clockShiftOf(kept).cancelled, isFalse);
     });
 
     test('the plain form keeps the name, the times and the section', () {
