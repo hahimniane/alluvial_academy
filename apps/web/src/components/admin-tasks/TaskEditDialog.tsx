@@ -26,6 +26,7 @@ import {
   type TaskPriority,
 } from "@/lib/adminTasks";
 import { createTask, loadPickUsers, newTaskId, updateTask, uploadAttachment } from "@/lib/adminTasksData";
+import { openNativePicker } from "@/lib/nativePicker";
 import { RecurrencePicker, fromIsoDay, isoDay } from "./RecurrencePicker";
 import { UserPickerDialog } from "./UserPickerDialog";
 import { BTN_PRIMARY, BTN_SECONDARY, BTN_TEXT, Dialog, INPUT, useOnce, type Say } from "./ui";
@@ -424,6 +425,7 @@ function DateBox({ label, value, onPick }: { label: string; value: Date; onPick:
           const d = fromIsoDay(e.target.value);
           if (d) onPick(d);
         }}
+        onClick={(e) => openNativePicker(e.currentTarget)}
         className="absolute inset-0 cursor-pointer opacity-0"
       />
     </label>

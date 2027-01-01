@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useEscape } from "@/components/admin-submissions/ui";
 import { AnnouncementFeedbackAdmin } from "@/components/AnnouncementFeedback";
 import { dateLocale, tr } from "@/lib/i18n";
+import { openNativePicker } from "@/lib/nativePicker";
 import { ANNOUNCEMENT_BODY_MAX, ANNOUNCEMENT_ROLES, ANNOUNCEMENT_TITLE_MAX, type Announcement, type AnnouncementRole } from "@/lib/announcements";
 import {
   AUDIENCE_LABELS,
@@ -375,13 +376,7 @@ function NewAnnouncementDialog({ uid, userData, onClose }: { uid: string; userDa
               max={bounds.max}
               value={showUntil ?? bounds.initial}
               onChange={(e) => pickDate(e.target.value)}
-              onClick={(e) => {
-                try {
-                  e.currentTarget.showPicker();
-                } catch {
-                  // Older browsers open the picker on their own.
-                }
-              }}
+              onClick={(e) => openNativePicker(e.currentTarget)}
               className="absolute inset-0 cursor-pointer opacity-0"
             />
           </label>
