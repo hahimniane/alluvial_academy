@@ -1116,7 +1116,7 @@
   "addUsers": "Add Users",
   "addVideo": "Add Video",
   "additionalInformation": "Additional Information",
-  "additionalNotesOptional": "Additional Notes Optional",
+  "additionalNotesOptional": "Additional notes (optional)",
   "adjustPayment": "Adjust Payment",
   "adjustPayment2": "Adjust Payment2",
   "adjustmentAmount": "Adjustment Amount",
@@ -1779,7 +1779,7 @@
   "exitApp": "Exit App",
   "exitFullscreen": "Exit Fullscreen",
   "expand": "Expand",
-  "explainTheIssue": "Explain The Issue",
+  "explainTheIssue": "Explain the issue",
   "explainWhyYouAreEditingThis": "Explain Why You Are Editing This",
   "exportAllMonthsPivotView": "Export All Months Pivot View",
   "exportAuditReport": "Export Audit Report",
@@ -3475,7 +3475,7 @@
   "welcomeBackFirstname": "Welcome Back Firstname",
   "welcomeToAlluvialAcademy": "Welcome To Alluwal Education Hub",
   "whatNeedsToBeDone": "What Needs To Be Done",
-  "whatSTheIssue": "What SThe Issue",
+  "whatSTheIssue": "What's the issue?",
   "whatShouldTheCorrectTimesBe": "What Should The Correct Times Be",
   "whatShouldTheCorrectValueBe": "What Should The Correct Value Be",
   "whatsapp": "Whatsapp",
@@ -9069,5 +9069,57 @@
     }
   },
   "pauseClassFallback": "Class",
-  "pauseTeacherFallback": "Teacher"
+  "pauseTeacherFallback": "Teacher",
+  "announcementsReactionLike": "Like",
+  "announcementsReactionLove": "Love",
+  "announcementsReactionDua": "Dua",
+  "announcementsReactionCelebrate": "Celebrate",
+  "announcementsReactionClap": "Applause",
+  "announcementsReply": "Reply",
+  "announcementsYourReplies": "Your replies ({count})",
+  "@announcementsYourReplies": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "announcementsWriteReply": "Write a reply",
+  "announcementsReplyAudienceNote": "Only the school's admins see your reply.",
+  "announcementsReplySend": "Send",
+  "announcementsReplySending": "Sending...",
+  "announcementsDeleteReply": "Delete reply",
+  "announcementsReplySendFailed": "Could not send your reply. Try again.",
+  "announcementsReplyDeleteFailed": "Could not delete this reply. Try again.",
+  "announcementsReplyEmpty": "Write a reply first.",
+  "announcementsReplyTooLong": "A reply can be up to {max} characters.",
+  "@announcementsReplyTooLong": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "announcementsReplyTooMany": "You can send up to {max} replies to one announcement.",
+  "@announcementsReplyTooMany": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "announcementsUnavailable": "This announcement is no longer available.",
+  "announcementsNotAddressed": "This announcement is not addressed to you.",
+  "announcementsReplyCount": "{count, plural, =1{1 reply} other{{count} replies}}",
+  "@announcementsReplyCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "announcementsNoReplies": "No replies.",
+  "announcementsRepliesLoadFailed": "Could not load the replies.",
+  "announcementsAdminReplyDeleteFailed": "Could not delete this reply.",
+  "announcementsReplyRoleAdmin": "Admin"
 }

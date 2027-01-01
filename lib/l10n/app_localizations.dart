@@ -4635,7 +4635,7 @@ abstract class AppLocalizations {
   /// No description provided for @additionalNotesOptional.
   ///
   /// In en, this message translates to:
-  /// **'Additional Notes Optional'**
+  /// **'Additional notes (optional)'**
   String get additionalNotesOptional;
 
   /// No description provided for @adjustPayment.
@@ -8403,7 +8403,7 @@ abstract class AppLocalizations {
   /// No description provided for @explainTheIssue.
   ///
   /// In en, this message translates to:
-  /// **'Explain The Issue'**
+  /// **'Explain the issue'**
   String get explainTheIssue;
 
   /// No description provided for @explainWhyYouAreEditingThis.
@@ -17295,7 +17295,7 @@ abstract class AppLocalizations {
   /// No description provided for @whatSTheIssue.
   ///
   /// In en, this message translates to:
-  /// **'What SThe Issue'**
+  /// **'What\'s the issue?'**
   String get whatSTheIssue;
 
   /// No description provided for @whatShouldTheCorrectTimesBe.
@@ -35524,6 +35524,150 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Teacher'**
   String get pauseTeacherFallback;
+
+  /// No description provided for @announcementsReactionLike.
+  ///
+  /// In en, this message translates to:
+  /// **'Like'**
+  String get announcementsReactionLike;
+
+  /// No description provided for @announcementsReactionLove.
+  ///
+  /// In en, this message translates to:
+  /// **'Love'**
+  String get announcementsReactionLove;
+
+  /// No description provided for @announcementsReactionDua.
+  ///
+  /// In en, this message translates to:
+  /// **'Dua'**
+  String get announcementsReactionDua;
+
+  /// No description provided for @announcementsReactionCelebrate.
+  ///
+  /// In en, this message translates to:
+  /// **'Celebrate'**
+  String get announcementsReactionCelebrate;
+
+  /// No description provided for @announcementsReactionClap.
+  ///
+  /// In en, this message translates to:
+  /// **'Applause'**
+  String get announcementsReactionClap;
+
+  /// No description provided for @announcementsReply.
+  ///
+  /// In en, this message translates to:
+  /// **'Reply'**
+  String get announcementsReply;
+
+  /// No description provided for @announcementsYourReplies.
+  ///
+  /// In en, this message translates to:
+  /// **'Your replies ({count})'**
+  String announcementsYourReplies(int count);
+
+  /// No description provided for @announcementsWriteReply.
+  ///
+  /// In en, this message translates to:
+  /// **'Write a reply'**
+  String get announcementsWriteReply;
+
+  /// No description provided for @announcementsReplyAudienceNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Only the school\'s admins see your reply.'**
+  String get announcementsReplyAudienceNote;
+
+  /// No description provided for @announcementsReplySend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get announcementsReplySend;
+
+  /// No description provided for @announcementsReplySending.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending...'**
+  String get announcementsReplySending;
+
+  /// No description provided for @announcementsDeleteReply.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete reply'**
+  String get announcementsDeleteReply;
+
+  /// No description provided for @announcementsReplySendFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not send your reply. Try again.'**
+  String get announcementsReplySendFailed;
+
+  /// No description provided for @announcementsReplyDeleteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not delete this reply. Try again.'**
+  String get announcementsReplyDeleteFailed;
+
+  /// No description provided for @announcementsReplyEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Write a reply first.'**
+  String get announcementsReplyEmpty;
+
+  /// No description provided for @announcementsReplyTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'A reply can be up to {max} characters.'**
+  String announcementsReplyTooLong(int max);
+
+  /// No description provided for @announcementsReplyTooMany.
+  ///
+  /// In en, this message translates to:
+  /// **'You can send up to {max} replies to one announcement.'**
+  String announcementsReplyTooMany(int max);
+
+  /// No description provided for @announcementsUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'This announcement is no longer available.'**
+  String get announcementsUnavailable;
+
+  /// No description provided for @announcementsNotAddressed.
+  ///
+  /// In en, this message translates to:
+  /// **'This announcement is not addressed to you.'**
+  String get announcementsNotAddressed;
+
+  /// No description provided for @announcementsReplyCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 reply} other{{count} replies}}'**
+  String announcementsReplyCount(int count);
+
+  /// No description provided for @announcementsNoReplies.
+  ///
+  /// In en, this message translates to:
+  /// **'No replies.'**
+  String get announcementsNoReplies;
+
+  /// No description provided for @announcementsRepliesLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the replies.'**
+  String get announcementsRepliesLoadFailed;
+
+  /// No description provided for @announcementsAdminReplyDeleteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not delete this reply.'**
+  String get announcementsAdminReplyDeleteFailed;
+
+  /// No description provided for @announcementsReplyRoleAdmin.
+  ///
+  /// In en, this message translates to:
+  /// **'Admin'**
+  String get announcementsReplyRoleAdmin;
 }
 
 class _AppLocalizationsDelegate

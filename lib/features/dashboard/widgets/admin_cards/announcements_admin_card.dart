@@ -6,11 +6,12 @@ import 'package:alluwalacademyadmin/core/services/announcement_service.dart';
 import 'package:alluwalacademyadmin/core/widgets/announcements_card.dart';
 import 'package:alluwalacademyadmin/l10n/app_localizations.dart';
 import 'admin_action_cards.dart';
+import 'announcement_feedback_admin.dart';
 
 const _accent = Color(0xFF0386FF);
 
-/// Admin home: the published announcements (newest first), "New announcement"
-/// and removing one.
+/// Admin home: the published announcements (newest first) with their
+/// reactions and replies, "New announcement" and removing one.
 class AnnouncementsAdminCard extends StatefulWidget {
   const AnnouncementsAdminCard({super.key});
 
@@ -136,7 +137,16 @@ class _AnnouncementsAdminCardState extends State<AnnouncementsAdminCard> {
                         icon: const Icon(Icons.delete_outline_rounded,
                             size: 18, color: Color(0xFF94A3B8)),
                       ),
-                      footer: _Facts(item: item, now: now),
+                      footer: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _Facts(item: item, now: now),
+                          AnnouncementFeedbackAdmin(
+                            key: ValueKey(item.id),
+                            item: item,
+                          ),
+                        ],
+                      ),
                     ),
                 ],
               );

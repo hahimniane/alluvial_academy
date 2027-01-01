@@ -2504,7 +2504,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get additionalInformation => 'Additional Information';
 
   @override
-  String get additionalNotesOptional => 'Additional Notes Optional';
+  String get additionalNotesOptional => 'Additional notes (optional)';
 
   @override
   String get adjustPayment => 'Adjust Payment';
@@ -4460,7 +4460,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get expand => 'Expand';
 
   @override
-  String get explainTheIssue => 'Explain The Issue';
+  String get explainTheIssue => 'Explain the issue';
 
   @override
   String get explainWhyYouAreEditingThis => 'Explain Why You Are Editing This';
@@ -9203,7 +9203,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get whatNeedsToBeDone => 'What Needs To Be Done';
 
   @override
-  String get whatSTheIssue => 'What SThe Issue';
+  String get whatSTheIssue => 'What\'s the issue?';
 
   @override
   String get whatShouldTheCorrectTimesBe => 'What Should The Correct Times Be';
@@ -19666,4 +19666,96 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pauseTeacherFallback => 'Teacher';
+
+  @override
+  String get announcementsReactionLike => 'Like';
+
+  @override
+  String get announcementsReactionLove => 'Love';
+
+  @override
+  String get announcementsReactionDua => 'Dua';
+
+  @override
+  String get announcementsReactionCelebrate => 'Celebrate';
+
+  @override
+  String get announcementsReactionClap => 'Applause';
+
+  @override
+  String get announcementsReply => 'Reply';
+
+  @override
+  String announcementsYourReplies(int count) {
+    return 'Your replies ($count)';
+  }
+
+  @override
+  String get announcementsWriteReply => 'Write a reply';
+
+  @override
+  String get announcementsReplyAudienceNote =>
+      'Only the school\'s admins see your reply.';
+
+  @override
+  String get announcementsReplySend => 'Send';
+
+  @override
+  String get announcementsReplySending => 'Sending...';
+
+  @override
+  String get announcementsDeleteReply => 'Delete reply';
+
+  @override
+  String get announcementsReplySendFailed =>
+      'Could not send your reply. Try again.';
+
+  @override
+  String get announcementsReplyDeleteFailed =>
+      'Could not delete this reply. Try again.';
+
+  @override
+  String get announcementsReplyEmpty => 'Write a reply first.';
+
+  @override
+  String announcementsReplyTooLong(int max) {
+    return 'A reply can be up to $max characters.';
+  }
+
+  @override
+  String announcementsReplyTooMany(int max) {
+    return 'You can send up to $max replies to one announcement.';
+  }
+
+  @override
+  String get announcementsUnavailable =>
+      'This announcement is no longer available.';
+
+  @override
+  String get announcementsNotAddressed =>
+      'This announcement is not addressed to you.';
+
+  @override
+  String announcementsReplyCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count replies',
+      one: '1 reply',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get announcementsNoReplies => 'No replies.';
+
+  @override
+  String get announcementsRepliesLoadFailed => 'Could not load the replies.';
+
+  @override
+  String get announcementsAdminReplyDeleteFailed =>
+      'Could not delete this reply.';
+
+  @override
+  String get announcementsReplyRoleAdmin => 'Admin';
 }

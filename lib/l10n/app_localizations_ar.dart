@@ -2475,7 +2475,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get additionalInformation => 'Additional Information';
 
   @override
-  String get additionalNotesOptional => 'Additional Notes Optional';
+  String get additionalNotesOptional => 'ملاحظات إضافية (اختياري)';
 
   @override
   String get adjustPayment => 'Adjust Payment';
@@ -4426,7 +4426,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get expand => 'Expand';
 
   @override
-  String get explainTheIssue => 'Explain The Issue';
+  String get explainTheIssue => 'اشرح المشكلة';
 
   @override
   String get explainWhyYouAreEditingThis => 'Explain Why You Are Editing This';
@@ -9166,7 +9166,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get whatNeedsToBeDone => 'What Needs To Be Done';
 
   @override
-  String get whatSTheIssue => 'What SThe Issue';
+  String get whatSTheIssue => 'ما المشكلة؟';
 
   @override
   String get whatShouldTheCorrectTimesBe => 'What Should The Correct Times Be';
@@ -19609,4 +19609,95 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get pauseTeacherFallback => 'معلم';
+
+  @override
+  String get announcementsReactionLike => 'إعجاب';
+
+  @override
+  String get announcementsReactionLove => 'أحببته';
+
+  @override
+  String get announcementsReactionDua => 'دعاء';
+
+  @override
+  String get announcementsReactionCelebrate => 'احتفال';
+
+  @override
+  String get announcementsReactionClap => 'تصفيق';
+
+  @override
+  String get announcementsReply => 'رد';
+
+  @override
+  String announcementsYourReplies(int count) {
+    return 'ردودك ($count)';
+  }
+
+  @override
+  String get announcementsWriteReply => 'اكتب رداً';
+
+  @override
+  String get announcementsReplyAudienceNote => 'لا يرى ردك إلا مسؤولو المدرسة.';
+
+  @override
+  String get announcementsReplySend => 'إرسال';
+
+  @override
+  String get announcementsReplySending => 'جارٍ الإرسال...';
+
+  @override
+  String get announcementsDeleteReply => 'حذف الرد';
+
+  @override
+  String get announcementsReplySendFailed => 'تعذر إرسال ردك. حاول مرة أخرى.';
+
+  @override
+  String get announcementsReplyDeleteFailed =>
+      'تعذر حذف هذا الرد. حاول مرة أخرى.';
+
+  @override
+  String get announcementsReplyEmpty => 'اكتب رداً أولاً.';
+
+  @override
+  String announcementsReplyTooLong(int max) {
+    return 'يمكن أن يصل الرد إلى $max حرفاً.';
+  }
+
+  @override
+  String announcementsReplyTooMany(int max) {
+    return 'يمكنك إرسال ما يصل إلى $max ردود على الإعلان الواحد.';
+  }
+
+  @override
+  String get announcementsUnavailable => 'هذا الإعلان لم يعد متاحاً.';
+
+  @override
+  String get announcementsNotAddressed => 'هذا الإعلان غير موجّه إليك.';
+
+  @override
+  String announcementsReplyCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count رد',
+      many: '$count رداً',
+      few: '$count ردود',
+      two: 'ردّان',
+      one: 'رد واحد',
+      zero: 'لا ردود',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get announcementsNoReplies => 'لا توجد ردود.';
+
+  @override
+  String get announcementsRepliesLoadFailed => 'تعذر تحميل الردود.';
+
+  @override
+  String get announcementsAdminReplyDeleteFailed => 'تعذر حذف هذا الرد.';
+
+  @override
+  String get announcementsReplyRoleAdmin => 'مسؤول';
 }
