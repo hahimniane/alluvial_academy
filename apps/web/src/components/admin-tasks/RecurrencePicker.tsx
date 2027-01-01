@@ -12,6 +12,7 @@ import {
   type Recurrence,
   type RecurrenceKind,
 } from "@/lib/adminTasks";
+import { openNativePicker } from "@/lib/nativePicker";
 import { INPUT } from "./ui";
 
 const KINDS: RecurrenceKind[] = ["none", "daily", "weekly", "monthly", "yearly"];
@@ -104,6 +105,7 @@ export function RecurrencePicker({ value, onChange }: { value: Recurrence; onCha
                   const d = fromIsoDay(e.target.value);
                   if (d) onChange(addExcludedDate(value, d));
                 }}
+                onClick={(e) => openNativePicker(e.currentTarget)}
                 className="absolute inset-0 cursor-pointer opacity-0"
               />
             </label>

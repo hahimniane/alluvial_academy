@@ -16,6 +16,7 @@ import {
   type TaskPriority,
 } from "@/lib/adminTasks";
 import { createTask, loadPickUsers, newTaskId } from "@/lib/adminTasksData";
+import { openNativePicker } from "@/lib/nativePicker";
 import { fromIsoDay, isoDay } from "./RecurrencePicker";
 import { UserPickerDialog } from "./UserPickerDialog";
 import { BTN_PRIMARY, BTN_SECONDARY, BTN_TEXT, Dialog, INPUT, useOnce, type Say } from "./ui";
@@ -265,6 +266,7 @@ function RowDate({ label, shown, min, onPick }: { label: string; shown: Date; mi
           const d = fromIsoDay(e.target.value);
           if (d) onPick(d);
         }}
+        onClick={(e) => openNativePicker(e.currentTarget)}
         className="absolute inset-0 cursor-pointer opacity-0"
       />
     </label>

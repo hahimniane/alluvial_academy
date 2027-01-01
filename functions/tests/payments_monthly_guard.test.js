@@ -142,7 +142,9 @@ describe('createInvoice monthly duplicate guard', () => {
     const db = buildDb({existing: [inv]});
     admin.firestore.mockReturnValue(db);
     const out = await createInvoice(monthlyRequest());
-    expect(out).toMatchObject({success: true, invoiceNumber: 'INV-2026-477'});
+    // The number carries the year the invoice is created in, so only the
+    // counter part is fixed here.
+    expect(out).toMatchObject({success: true, invoiceNumber: expect.stringMatching(/^INV-\d{4}-477$/)});
     const created = db.writes.find((w) => w.ref.kind === 'invoice').data;
     expect(created).toMatchObject({kind: 'monthly', billing_month: '2026-11', parent_id: 'parent_1'});
   });
